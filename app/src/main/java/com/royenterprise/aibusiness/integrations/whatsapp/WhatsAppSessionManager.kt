@@ -267,7 +267,7 @@ class WhatsAppSessionManager @Inject constructor(
         val status = when {
             remaining <= 0.0 -> "PAID"
             newPaid > 0.0 -> "PARTIAL"
-            isOverdue(customer.dueDate) -> "OVERDUE"
+            overdueDays(customer.dueDate) > 0 -> "OVERDUE"
             else -> "DUE"
         }
         return customer.copy(
