@@ -73,6 +73,16 @@ fun SocialScreen(viewModel: SocialViewModel = hiltViewModel()) {
         }
 
         item {
+            AccountManagerCard(
+                accounts = state.connectedAccounts,
+                onAdd = viewModel::addConnectedAccount,
+                onConnect = viewModel::markAccountConnected,
+                onNeedsLogin = viewModel::markAccountNeedsLogin,
+                onDelete = viewModel::deleteAccount
+            )
+        }
+
+        item {
             Card {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Analytics / Screen Analysis", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -158,6 +168,7 @@ private fun WhatsAppWebViewCard(manager: WhatsAppSessionManager) {
                 OutlinedButton(onClick = { webViewRef?.reload() }) { Text("Reload") }
                 OutlinedButton(onClick = { webViewRef?.let { manager.clearSession(it); manager.loadWhatsAppWeb(it) } }) { Text("Reset Session") }
             }
+            Text("If QR is blank, tap Reload or use Bridge mode. Some devices block WhatsApp Web inside WebView.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -182,6 +193,64 @@ private fun PostRow(
                 }
                 OutlinedButton(onClick = onMarkPosted) { Text("Mark Posted") }
                 TextButton(onClick = onDelete) { Text("Delete") }
+            }
+        }
+    }
+}
+ 
+@Composable
+private fun AccountManagerCard(
+    accounts: List<com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity>,
+    onAdd: (platform: String, label: String, accountId: String, tokenOrNote: String, sessionMode: String) -> Unit,
+    onConnect: (com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity) -> Unit,
+    onNeedsLogin: (com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity) -> Unit,
+    onDelete: (com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity) -> Unit
+) {
+    var platform by remember { mutableStateOf("FACEBOOK_PAGE") }
+    var label by remember { mutableStateOf("") }
+    var accountId by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf("OAUTH") }
+    val platforms = listOf("FACEBOOK_PAGE", "INSTAGRAM", "YOUTUBE", "WHATSAPP")
+
+    Card {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Multi-Account Manager (per workspace)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Add/switch/remove FB Pages, Instagram, YouTube channels, and WhatsApp accounts for the active workspace.", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                platforms.forEach { p ->
+                    FilterChip(selected = platform == p, onClick = { platform = p }, label = { Text(p.take(4)) })
+                }
+            }
+            OutlinedTextField(label, { label = it }, label = { Text("Account label (e.g. Roy Enterprise Page 1)") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(accountId, { accountId = it }, label = { Text("Page/Account/Channel ID or handle") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(token, { token = it }, label = { Text("Token / session note (optional)") }, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("OAUTH", "WEBVIEW", "MANUAL", "BRIDGE").forEach { m ->
+                    FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.take(4)) })
+                }
+            }
+            Button(onClick = {
+                onAdd(platform, label, accountId, token, mode)
+                label = ""; accountId = ""; token = ""
+            }) { Text("Add Account") }
+
+            if (accounts.isEmpty()) {
+                Text("No connected accounts yet for this workspace.", style = MaterialTheme.typography.bodySmall)
+            } else {
+                accounts.forEach { account ->
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("${account.platform} • ${account.accountLabel}", fontWeight = FontWeight.SemiBold)
+                            Text("ID: ${account.accountIdOrHandle.ifBlank { "-" }} • Status: ${account.status} • Mode: ${account.sessionMode}", style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { onConnect(account) }) { Text("Connected") }
+                                OutlinedButton(onClick = { onNeedsLogin(account) }) { Text("Needs Login") }
+                                TextButton(onClick = { onDelete(account) }) { Text("Remove") }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

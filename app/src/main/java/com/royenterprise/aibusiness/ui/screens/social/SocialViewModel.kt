@@ -5,8 +5,10 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.royenterprise.aibusiness.data.local.db.dao.AuditLogDao
+import com.royenterprise.aibusiness.data.local.db.dao.ConnectedAccountDao
 import com.royenterprise.aibusiness.data.local.db.dao.ScheduledPostDao
 import com.royenterprise.aibusiness.data.local.db.entity.AuditLogEntity
+import com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity
 import com.royenterprise.aibusiness.data.local.db.entity.ScheduledPostEntity
 import com.royenterprise.aibusiness.data.local.db.entity.WorkspaceEntity
 import com.royenterprise.aibusiness.data.repository.WorkspaceRepository
@@ -22,6 +24,7 @@ import javax.inject.Inject
 data class SocialUiState(
     val workspace: WorkspaceEntity? = null,
     val posts: List<ScheduledPostEntity> = emptyList(),
+    val connectedAccounts: List<ConnectedAccountEntity> = emptyList(),
     val isLoading: Boolean = false,
     val message: String = "",
     val analysisResult: String = "",
@@ -33,6 +36,7 @@ class SocialViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val workspaceRepository: WorkspaceRepository,
     private val scheduledPostDao: ScheduledPostDao,
+    private val connectedAccountDao: ConnectedAccountDao,
     private val auditLogDao: AuditLogDao,
     private val aiProviderRouter: AiProviderRouter,
     val whatsAppSessionManager: WhatsAppSessionManager
@@ -53,7 +57,16 @@ class SocialViewModel @Inject constructor(
                 if (ws != null) {
                     whatsAppSessionManager.configureForWorkspace(ws)
                     observePosts(ws.id)
+                    observeAccounts(ws.id)
                 }
+            }
+        }
+    }
+
+    private fun observeAccounts(workspaceId: Long) {
+        viewModelScope.launch {
+            connectedAccountDao.observeByWorkspace(workspaceId).collect { accounts ->
+                _state.update { it.copy(connectedAccounts = accounts) }
             }
         }
     }
@@ -148,5 +161,45 @@ class SocialViewModel @Inject constructor(
         viewModelScope.launch {
             workspaceRepository.save(ws.copy(whatsappBridgeUrl = url, whatsappSessionMode = "BRIDGE"))
         }
+    }
+
+    fun addConnectedAccount(platform: String, label: String, accountId: String, tokenOrNote: String, sessionMode: String) {
+        val ws = _state.value.workspace ?: return
+        if (label.isBlank()) {
+            _state.update { it.copy(message = "Account label is required.") }
+            return
+        }
+        viewModelScope.launch {
+            connectedAccountDao.upsert(
+                ConnectedAccountEntity(
+                    workspaceId = ws.id,
+                    platform = platform,
+                    accountLabel = label.trim(),
+                    accountIdOrHandle = accountId.trim(),
+                    pageIdOrChannelId = accountId.trim(),
+                    accessToken = tokenOrNote.trim(),
+                    sessionMode = sessionMode,
+                    status = when {
+                        tokenOrNote.isNotBlank() -> "TOKEN_SAVED"
+                        sessionMode == "WEBVIEW" -> "NEEDS_LOGIN"
+                        else -> "NEEDS_LOGIN"
+                    },
+                    notes = if (sessionMode == "BRIDGE") "Bridge/WebView session" else ""
+                )
+            )
+            _state.update { it.copy(message = "$platform account saved for ${ws.name}.") }
+        }
+    }
+
+    fun markAccountConnected(account: ConnectedAccountEntity) {
+        viewModelScope.launch { connectedAccountDao.upsert(account.copy(status = "CONNECTED", updatedAt = System.currentTimeMillis())) }
+    }
+
+    fun markAccountNeedsLogin(account: ConnectedAccountEntity) {
+        viewModelScope.launch { connectedAccountDao.upsert(account.copy(status = "NEEDS_LOGIN", updatedAt = System.currentTimeMillis())) }
+    }
+
+    fun deleteAccount(account: ConnectedAccountEntity) {
+        viewModelScope.launch { connectedAccountDao.delete(account) }
     }
 }

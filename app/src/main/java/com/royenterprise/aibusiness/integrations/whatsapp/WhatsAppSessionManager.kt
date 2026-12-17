@@ -143,6 +143,11 @@ class WhatsAppSessionManager @Inject constructor(
         ws.allowContentAccess = true
         ws.setSupportMultipleWindows(false)
         ws.javaScriptCanOpenWindowsAutomatically = true
+        ws.useWideViewPort = true
+        ws.loadWithOverviewMode = true
+        ws.builtInZoomControls = true
+        ws.displayZoomControls = false
+        ws.setSupportZoom(true)
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)

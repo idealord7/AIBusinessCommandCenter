@@ -66,6 +66,15 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         }
 
         item { Text("API Key Vault (BYOK)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    state.providerSummaries.forEach { (name, status) ->
+                        Text("$name: $status", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         item { ApiKeyEditor(vaultSummaries = state.providerSummaries, onSave = viewModel::saveApiKey, onClear = viewModel::clearApiKey) }
 
         item {

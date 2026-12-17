@@ -49,6 +49,37 @@ fun DashboardScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Main Brain (Command Center)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Talk only to Main Brain. It will delegate to CRM, Product/Media Studio, Social/Growth, and Quality/Safety sub-brains.", style = MaterialTheme.typography.bodySmall)
+                    state.brainMessages.takeLast(4).forEach { msg ->
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (msg.role == "user") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                            )
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text(if (msg.role == "user") "You" else "Main Brain", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                                Text(msg.text, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = state.brainInput,
+                        onValueChange = viewModel::updateBrainInput,
+                        label = { Text("Command (Bangla/English)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2
+                    )
+                    Button(onClick = viewModel::sendBrainCommand, enabled = !state.brainIsThinking) {
+                        Text(if (state.brainIsThinking) "Thinking..." else "Send to Main Brain")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))

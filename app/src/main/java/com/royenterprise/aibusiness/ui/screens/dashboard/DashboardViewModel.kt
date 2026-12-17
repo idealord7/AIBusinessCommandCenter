@@ -9,6 +9,7 @@ import com.royenterprise.aibusiness.data.local.db.entity.DueCustomerEntity
 import com.royenterprise.aibusiness.data.local.db.entity.ScheduledPostEntity
 import com.royenterprise.aibusiness.data.local.db.entity.WorkspaceEntity
 import com.royenterprise.aibusiness.data.repository.WorkspaceRepository
+import com.royenterprise.aibusiness.domain.usecase.MainBrainOrchestrator
 import com.royenterprise.aibusiness.workers.WorkerScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -16,6 +17,11 @@ import android.content.Context
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+data class BrainChatMessage(
+    val role: String, // user / brain
+    val text: String
+)
 
 data class DashboardUiState(
     val activeWorkspace: WorkspaceEntity? = null,
@@ -26,7 +32,12 @@ data class DashboardUiState(
     val pendingPosts: Int = 0,
     val topDues: List<DueCustomerEntity> = emptyList(),
     val recentPosts: List<ScheduledPostEntity> = emptyList(),
-    val briefing: String = "Loading morning briefing..."
+    val briefing: String = "Loading morning briefing...",
+    val brainInput: String = "",
+    val brainIsThinking: Boolean = false,
+    val brainMessages: List<BrainChatMessage> = listOf(
+        BrainChatMessage("brain", "আমি Main Brain। আপনি Bengali বা English-এ কমান্ড দিন। আমি CRM, Product Studio, Social Growth, এবং Quality/Safety sub-brains-এ কাজ ভাগ করে দেব।")
+    )
 )
 
 @HiltViewModel
@@ -35,7 +46,8 @@ class DashboardViewModel @Inject constructor(
     private val workspaceRepository: WorkspaceRepository,
     private val dueCustomerDao: DueCustomerDao,
     private val productItemDao: ProductItemDao,
-    private val scheduledPostDao: ScheduledPostDao
+    private val scheduledPostDao: ScheduledPostDao,
+    private val mainBrainOrchestrator: MainBrainOrchestrator
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(DashboardUiState())
@@ -106,6 +118,36 @@ class DashboardViewModel @Inject constructor(
     fun scheduleDailyAutomation() {
         val ws = _state.value.activeWorkspace ?: return
         WorkerScheduler.scheduleDailyBriefing(context, ws.dailyReminderHour, ws.dailyReminderMinute)
+    }
+
+    fun updateBrainInput(value: String) {
+        _state.update { it.copy(brainInput = value) }
+    }
+
+    fun sendBrainCommand() {
+        val text = _state.value.brainInput.trim()
+        if (text.isBlank()) return
+        val userMsg = BrainChatMessage("user", text)
+        _state.update { it.copy(brainInput = "", brainIsThinking = true, brainMessages = it.brainMessages + userMsg) }
+        viewModelScope.launch {
+            val reply = runCatching { mainBrainOrchestrator.handleCommand(text) }
+                .getOrElse { MainBrainOrchestrator.BrainReply("Main Brain", "Error: ${it.message}") }
+            val brainMsg = BrainChatMessage(
+                role = "brain",
+                text = buildString {
+                    appendLine("[${reply.title}]")
+                    if (reply.delegatedTo.isNotEmpty()) appendLine("Delegated to: ${reply.delegatedTo.joinToString()}")
+                    appendLine()
+                    append(reply.message)
+                    if (reply.actionsSuggested.isNotEmpty()) {
+                        appendLine()
+                        appendLine()
+                        append("Suggested actions: ${reply.actionsSuggested.joinToString(" • ")}")
+                    }
+                }.trim()
+            )
+            _state.update { it.copy(brainIsThinking = false, brainMessages = it.brainMessages + brainMsg) }
+        }
     }
 
     private suspend fun ensureDefaultWorkspaces() {
