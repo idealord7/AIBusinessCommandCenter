@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">AI Business Command Center</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_crm">CRM &amp; Dues</string>
+    <string name="nav_studio">Products &amp; Studio</string>
+    <string name="nav_social">Social &amp; Auto</string>
+    <string name="nav_settings">Settings</string>
+    <string name="notification_channel_reminders">Due Reminders</string>
+    <string name="notification_channel_scheduler">Daily Scheduler</string>
+    <string name="notification_channel_general">General</string>
+</resources>

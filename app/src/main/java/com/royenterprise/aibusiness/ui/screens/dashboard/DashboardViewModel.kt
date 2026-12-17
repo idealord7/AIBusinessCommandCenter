@@ -1,0 +1,143 @@
+package com.royenterprise.aibusiness.ui.screens.dashboard
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.royenterprise.aibusiness.data.local.db.dao.DueCustomerDao
+import com.royenterprise.aibusiness.data.local.db.dao.ProductItemDao
+import com.royenterprise.aibusiness.data.local.db.dao.ScheduledPostDao
+import com.royenterprise.aibusiness.data.local.db.entity.DueCustomerEntity
+import com.royenterprise.aibusiness.data.local.db.entity.ScheduledPostEntity
+import com.royenterprise.aibusiness.data.local.db.entity.WorkspaceEntity
+import com.royenterprise.aibusiness.data.repository.WorkspaceRepository
+import com.royenterprise.aibusiness.workers.WorkerScheduler
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class DashboardUiState(
+    val activeWorkspace: WorkspaceEntity? = null,
+    val workspaces: List<WorkspaceEntity> = emptyList(),
+    val outstandingCount: Int = 0,
+    val outstandingTotal: Double = 0.0,
+    val productCount: Int = 0,
+    val pendingPosts: Int = 0,
+    val topDues: List<DueCustomerEntity> = emptyList(),
+    val recentPosts: List<ScheduledPostEntity> = emptyList(),
+    val briefing: String = "Loading morning briefing..."
+)
+
+@HiltViewModel
+class DashboardViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val workspaceRepository: WorkspaceRepository,
+    private val dueCustomerDao: DueCustomerDao,
+    private val productItemDao: ProductItemDao,
+    private val scheduledPostDao: ScheduledPostDao
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(DashboardUiState())
+    val state: StateFlow<DashboardUiState> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch { ensureDefaultWorkspaces() }
+        observe()
+    }
+
+    private fun observe() {
+        viewModelScope.launch {
+            workspaceRepository.observeActive().collectLatest { active ->
+                _state.update { it.copy(activeWorkspace = active) }
+                if (active != null) observeWorkspace(active.id)
+            }
+        }
+        viewModelScope.launch {
+            workspaceRepository.observeAll().collect { list ->
+                _state.update { it.copy(workspaces = list) }
+            }
+        }
+    }
+
+    private fun observeWorkspace(workspaceId: Long) {
+        viewModelScope.launch {
+            dueCustomerDao.observeOutstanding(workspaceId).collect { dues ->
+                val total = dues.sumOf { if (it.remainingAmount > 0) it.remainingAmount else (it.dueAmount - it.paidAmount).coerceAtLeast(0.0) }
+                _state.update {
+                    it.copy(
+                        outstandingCount = dues.size,
+                        outstandingTotal = total,
+                        topDues = dues.take(5),
+                        briefing = buildBriefing(it.activeWorkspace?.name ?: "Workspace", dues.size, total, it.pendingPosts)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            productItemDao.observeCount(workspaceId).collect { count ->
+                _state.update { it.copy(productCount = count) }
+            }
+        }
+        viewModelScope.launch {
+            scheduledPostDao.observePending(workspaceId).collect { posts ->
+                _state.update {
+                    it.copy(
+                        pendingPosts = posts.size,
+                        recentPosts = posts.take(5),
+                        briefing = buildBriefing(it.activeWorkspace?.name ?: "Workspace", it.outstandingCount, it.outstandingTotal, posts.size)
+                    )
+                }
+            }
+        }
+    }
+
+    fun switchWorkspace(id: Long) {
+        viewModelScope.launch { workspaceRepository.setActive(id) }
+    }
+
+    fun runDailySchedulerNow() {
+        WorkerScheduler.runNow(context)
+    }
+
+    fun scheduleDailyAutomation() {
+        val ws = _state.value.activeWorkspace ?: return
+        WorkerScheduler.scheduleDailyBriefing(context, ws.dailyReminderHour, ws.dailyReminderMinute)
+    }
+
+    private suspend fun ensureDefaultWorkspaces() {
+        val existing = workspaceRepository.observeAll().first()
+        if (existing.isEmpty()) {
+            val roy = WorkspaceEntity(
+                name = "Roy Enterprise",
+                type = "BUSINESS",
+                brandTone = "Professional, helpful, trustworthy. Bengali + English.",
+                primaryLanguage = "bn",
+                secondaryLanguage = "en",
+                dueLedgerTab = "Due Ledger",
+                productCatalogTab = "Product Catalog",
+                isActive = true
+            )
+            val nirmal = WorkspaceEntity(
+                name = "Nirmal Roy",
+                type = "PERSONAL",
+                brandTone = "Friendly, authentic, clear.",
+                primaryLanguage = "bn",
+                secondaryLanguage = "en",
+                dueLedgerTab = "Due Ledger",
+                productCatalogTab = "Product Catalog",
+                isActive = false
+            )
+            workspaceRepository.save(roy)
+            workspaceRepository.save(nirmal)
+        }
+    }
+
+    private fun buildBriefing(name: String, dues: Int, total: Double, pending: Int): String {
+        return "Good day! $name has $dues outstanding due(s) totaling ৳${formatAmount(total)}. " +
+            "$pending post(s) are waiting in the queue. Review reminders, approve content, and keep your business moving."
+    }
+
+    private fun formatAmount(value: Double): String =
+        if (value % 1.0 == 0.0) value.toLong().toString() else String.format("%.2f", value)
+}
