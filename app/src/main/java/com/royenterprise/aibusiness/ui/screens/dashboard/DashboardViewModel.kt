@@ -42,7 +42,10 @@ class DashboardViewModel @Inject constructor(
     val state: StateFlow<DashboardUiState> = _state.asStateFlow()
 
     init {
-        viewModelScope.launch { ensureDefaultWorkspaces() }
+        viewModelScope.launch {
+            ensureDefaultWorkspaces()
+            workspaceRepository.ensureActiveWorkspace()
+        }
         observe()
     }
 
@@ -114,6 +117,12 @@ class DashboardViewModel @Inject constructor(
                 brandTone = "Professional, helpful, trustworthy. Bengali + English.",
                 primaryLanguage = "bn",
                 secondaryLanguage = "en",
+                brandIdentity = "Roy Enterprise - local trusted business focused on quality products and honest service.",
+                targetAudience = "Local customers in Bangladesh, Facebook/WhatsApp buyers, repeat customers.",
+                keyProductsAndOffers = "Promote in-stock products, seasonal offers, and clear pricing.",
+                allowedTopics = "Product benefits, offers, stock updates, service reminders, payment reminders.",
+                forbiddenTopics = "Fake guarantees, unverified medical claims, political content, abusive language.",
+                competitorNotes = "Focus on trust, fast response, clear Bengali/English communication, and real product photos.",
                 dueLedgerTab = "Due Ledger",
                 productCatalogTab = "Product Catalog",
                 isActive = true
@@ -124,6 +133,10 @@ class DashboardViewModel @Inject constructor(
                 brandTone = "Friendly, authentic, clear.",
                 primaryLanguage = "bn",
                 secondaryLanguage = "en",
+                brandIdentity = "Nirmal Roy personal brand - helpful, authentic, and community-focused.",
+                targetAudience = "Friends, followers, local community, and personal network.",
+                allowedTopics = "Personal updates, useful tips, promotions approved by workspace owner.",
+                forbiddenTopics = "Misinformation, offensive content, unverified claims.",
                 dueLedgerTab = "Due Ledger",
                 productCatalogTab = "Product Catalog",
                 isActive = false

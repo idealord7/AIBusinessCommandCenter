@@ -151,8 +151,27 @@ private fun DueRow(due: DueCustomerEntity, selected: Boolean, onClick: () -> Uni
             Column(horizontalAlignment = Alignment.End) {
                 Text("৳${formatAmount(due.remainingAmount)}", fontWeight = FontWeight.Bold)
                 Text(due.status, style = MaterialTheme.typography.labelSmall)
+                Text(reminderToneLabel(due.dueDate), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
             }
         }
+    }
+}
+
+private fun reminderToneLabel(dueDate: String): String {
+    if (dueDate.isBlank()) return "Gentle"
+    val formats = listOf("yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy", "dd-MM-yyyy")
+    val due = formats.firstNotNullOfOrNull { fmt ->
+        runCatching { java.text.SimpleDateFormat(fmt, java.util.Locale.US).apply { isLenient = false }.parse(dueDate.trim()) }.getOrNull()
+    } ?: return "Gentle"
+    val days = ((java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis - java.util.Calendar.getInstance().apply {
+        time = due; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis) / (24 * 60 * 60 * 1000)).toInt()
+    return when {
+        days >= 7 -> "Urgent (${days}d)"
+        days >= 1 -> "Firm (${days}d)"
+        else -> "Gentle"
     }
 }
 

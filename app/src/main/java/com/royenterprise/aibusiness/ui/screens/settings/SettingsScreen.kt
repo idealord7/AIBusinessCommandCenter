@@ -118,6 +118,7 @@ private fun ApiKeyEditor(
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Configure provider keys", fontWeight = FontWeight.SemiBold)
+            Text("Supports LLM/Vision (Gemini/OpenAI/Custom), Image, Video, ElevenLabs voice, Sheets token/webhook, and WhatsApp bridge.", style = MaterialTheme.typography.bodySmall)
             Box {
                 OutlinedButton(onClick = { expanded = true }) { Text(selected.displayName) }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -165,6 +166,12 @@ private fun WorkspaceEditor(
     var webhook by remember(workspace.id) { mutableStateOf(workspace.appsScriptWebhookUrl) }
     var token by remember(workspace.id) { mutableStateOf(workspace.googleAccessToken) }
     var whatsappBridge by remember(workspace.id) { mutableStateOf(workspace.whatsappBridgeUrl) }
+    var brandIdentity by remember(workspace.id) { mutableStateOf(workspace.brandIdentity) }
+    var allowedTopics by remember(workspace.id) { mutableStateOf(workspace.allowedTopics) }
+    var forbiddenTopics by remember(workspace.id) { mutableStateOf(workspace.forbiddenTopics) }
+    var targetAudience by remember(workspace.id) { mutableStateOf(workspace.targetAudience) }
+    var keyOffers by remember(workspace.id) { mutableStateOf(workspace.keyProductsAndOffers) }
+    var competitorNotes by remember(workspace.id) { mutableStateOf(workspace.competitorNotes) }
     var approval by remember(workspace.id) { mutableStateOf(workspace.approvalBeforeSendEnabled) }
     var autoPost by remember(workspace.id) { mutableStateOf(workspace.autoPostEnabled) }
     var dailyCap by remember(workspace.id) { mutableStateOf(workspace.dailyMessageCap.toString()) }
@@ -183,6 +190,13 @@ private fun WorkspaceEditor(
             OutlinedTextField(webhook, { webhook = it }, label = { Text("Apps Script webhook URL (fallback)") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(token, { token = it }, label = { Text("Google Sheets OAuth access token (optional)") }, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
             OutlinedTextField(whatsappBridge, { whatsappBridge = it }, label = { Text("WhatsApp bridge URL (optional)") }, modifier = Modifier.fillMaxWidth())
+            Text("Workspace Brain / Memory Rules", fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(brandIdentity, { brandIdentity = it }, label = { Text("Brand identity / voice") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(targetAudience, { targetAudience = it }, label = { Text("Target audience") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(keyOffers, { keyOffers = it }, label = { Text("Key products/offers") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(allowedTopics, { allowedTopics = it }, label = { Text("Allowed topics/claims") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(forbiddenTopics, { forbiddenTopics = it }, label = { Text("Forbidden topics/claims (do NOT make)") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(competitorNotes, { competitorNotes = it }, label = { Text("Competitor notes / angles") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(dailyCap, { dailyCap = it.filter(Char::isDigit) }, label = { Text("Daily WhatsApp message cap") }, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = approval, onCheckedChange = { approval = it })
@@ -204,6 +218,12 @@ private fun WorkspaceEditor(
                             appsScriptWebhookUrl = webhook.trim(),
                             googleAccessToken = token.trim(),
                             whatsappBridgeUrl = whatsappBridge.trim(),
+                            brandIdentity = brandIdentity.trim(),
+                            allowedTopics = allowedTopics.trim(),
+                            forbiddenTopics = forbiddenTopics.trim(),
+                            targetAudience = targetAudience.trim(),
+                            keyProductsAndOffers = keyOffers.trim(),
+                            competitorNotes = competitorNotes.trim(),
                             approvalBeforeSendEnabled = approval,
                             autoPostEnabled = autoPost,
                             dailyMessageCap = dailyCap.toIntOrNull() ?: 30

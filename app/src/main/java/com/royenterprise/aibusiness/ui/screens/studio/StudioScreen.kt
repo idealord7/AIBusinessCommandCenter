@@ -110,6 +110,15 @@ fun StudioScreen(viewModel: StudioViewModel = hiltViewModel()) {
                             Text("Generated voice path:", style = MaterialTheme.typography.labelLarge)
                             Text(state.generatedVoicePath, style = MaterialTheme.typography.bodySmall)
                         }
+                        Text("Queue to channel (Quality Gate applied automatically)", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { viewModel.queueGeneratedPost("WHATSAPP_STATUS") }) { Text("WA Status") }
+                            OutlinedButton(onClick = { viewModel.queueGeneratedPost("FACEBOOK_PAGE") }) { Text("Facebook") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { viewModel.queueGeneratedPost("INSTAGRAM") }) { Text("Instagram") }
+                            OutlinedButton(onClick = { viewModel.queueGeneratedPost("YOUTUBE") }) { Text("YouTube") }
+                        }
                     }
                 }
             }

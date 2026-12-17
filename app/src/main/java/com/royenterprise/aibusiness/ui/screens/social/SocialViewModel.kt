@@ -68,14 +68,21 @@ class SocialViewModel @Inject constructor(
 
     fun approvePost(post: ScheduledPostEntity) {
         viewModelScope.launch {
-            scheduledPostDao.update(post.copy(status = "APPROVED", approvalRequired = false, updatedAt = System.currentTimeMillis()))
-            _state.update { it.copy(message = "Post approved: ${post.title}") }
+            scheduledPostDao.update(
+                post.copy(
+                    status = "SCHEDULED",
+                    pipelineStage = "SCHEDULED",
+                    approvalRequired = false,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            _state.update { it.copy(message = "Post approved/scheduled: ${post.title}") }
         }
     }
 
     fun markPosted(post: ScheduledPostEntity) {
         viewModelScope.launch {
-            scheduledPostDao.update(post.copy(status = "POSTED", updatedAt = System.currentTimeMillis()))
+            scheduledPostDao.update(post.copy(status = "POSTED", pipelineStage = "POSTED", updatedAt = System.currentTimeMillis()))
             auditLogDao.insert(AuditLogEntity(workspaceId = post.workspaceId, type = "POST_PUBLISHED", message = "Marked posted: ${post.title} (${post.platform})", status = "SUCCESS"))
             _state.update { it.copy(message = "Marked as posted.") }
         }
@@ -110,13 +117,16 @@ class SocialViewModel @Inject constructor(
             }
             val prompt = """
                 Analyze this $platform analytics/performance screenshot for workspace ${ws.name}.
+                ${ws.brainPromptBlock()}
                 Provide:
                 1) Key metrics summary
                 2) What is working
                 3) What is underperforming
-                4) 5 actionable recommendations for a local business in Bangladesh
-                5) Best posting time/content ideas for next 7 days
-                Keep it practical and concise.
+                4) Viral hooks/formats and content patterns to replicate (ethical, brand-safe)
+                5) Competitor/trend angle suggestions for this business
+                6) 5 actionable recommendations for a local business in Bangladesh
+                7) Best posting time/content ideas for next 7 days
+                Keep it practical and concise. Do not invent metrics that are not visible.
             """.trimIndent()
             when (val result = aiProviderRouter.analyzeImage(bytes, prompt, mimeType = "image/jpeg")) {
                 is AiProviderRouter.AiResult.Success -> {

@@ -11,6 +11,16 @@ data class WorkspaceEntity(
     val brandTone: String = "Professional, friendly, trustworthy",
     val primaryLanguage: String = "bn", // bn, en, bn+en
     val secondaryLanguage: String = "en",
+
+    // Workspace Brain / Memory Rules (injected into AI prompts)
+    val brandIdentity: String = "",
+    val writingStyleRules: String = "",
+    val allowedTopics: String = "",
+    val forbiddenTopics: String = "",
+    val targetAudience: String = "",
+    val keyProductsAndOffers: String = "",
+    val competitorNotes: String = "",
+
     val googleSheetId: String = "",
     val googleSheetUrl: String = "",
     val dueLedgerTab: String = "Due Ledger",
@@ -35,4 +45,19 @@ data class WorkspaceEntity(
     val isActive: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    fun brainPromptBlock(): String = buildString {
+        appendLine("Workspace Brain / Memory Rules:")
+        appendLine("- Workspace: $name ($type)")
+        appendLine("- Brand tone: $brandTone")
+        if (brandIdentity.isNotBlank()) appendLine("- Brand identity: $brandIdentity")
+        if (writingStyleRules.isNotBlank()) appendLine("- Writing/style rules: $writingStyleRules")
+        appendLine("- Language: $primaryLanguage primary, $secondaryLanguage secondary")
+        if (targetAudience.isNotBlank()) appendLine("- Target audience: $targetAudience")
+        if (keyProductsAndOffers.isNotBlank()) appendLine("- Key products/offers: $keyProductsAndOffers")
+        if (allowedTopics.isNotBlank()) appendLine("- Allowed topics/claims: $allowedTopics")
+        if (forbiddenTopics.isNotBlank()) appendLine("- Forbidden topics/claims (DO NOT make): $forbiddenTopics")
+        if (competitorNotes.isNotBlank()) appendLine("- Competitor notes/angles: $competitorNotes")
+        appendLine("- Safety: no unverified claims, no spammy/fake urgency, respect platform rules.")
+    }
+}

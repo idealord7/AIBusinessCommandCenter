@@ -11,8 +11,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 sealed class Route(val route: String, val label: String, val icon: ImageVector) {
     data object Dashboard : Route("dashboard", "Dashboard", Icons.Filled.Dashboard)
     data object Crm : Route("crm", "CRM & Dues", Icons.Filled.People)
-    data object Studio : Route("studio", "Products & Studio", Icons.Filled.Inventory2)
-    data object Social : Route("social", "Social & Auto", Icons.Filled.Analytics)
+    data object Studio : Route("studio", "Studio", Icons.Filled.Inventory2)
+    data object Social : Route("social", "Social", Icons.Filled.Analytics)
     data object Settings : Route("settings", "Settings", Icons.Filled.Settings)
 
     companion object {

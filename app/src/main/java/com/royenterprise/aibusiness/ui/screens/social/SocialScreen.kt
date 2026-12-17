@@ -63,6 +63,9 @@ fun SocialScreen(viewModel: SocialViewModel = hiltViewModel()) {
                         Text("Bridge mode expects POST /send with {phone,message,workspaceId}. Use this for Baileys/Node WhatsApp Web sessions.", style = MaterialTheme.typography.bodySmall)
                     } else {
                         Text("Scan the QR code below with WhatsApp > Linked Devices. Session cookies/local storage persist in this WebView.", style = MaterialTheme.typography.bodySmall)
+                    if (state.whatsappState.lastError.isNotBlank()) {
+                        Text("Error: ${state.whatsappState.lastError}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
                         WhatsAppWebViewCard(viewModel.whatsAppSessionManager)
                     }
                 }
@@ -128,8 +131,19 @@ fun SocialScreen(viewModel: SocialViewModel = hiltViewModel()) {
 @Composable
 private fun WhatsAppWebViewCard(manager: WhatsAppSessionManager) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val waState by manager.state.collectAsState()
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                when (waState.state) {
+                    WhatsAppSessionManager.SessionState.AUTHENTICATED -> "Connected to WhatsApp Web session."
+                    WhatsAppSessionManager.SessionState.QR_READY -> "QR ready — scan from Linked Devices."
+                    WhatsAppSessionManager.SessionState.LOADING -> "Loading WhatsApp Web..."
+                    WhatsAppSessionManager.SessionState.ERROR -> "Connection error. Reload or reset session."
+                    WhatsAppSessionManager.SessionState.DISCONNECTED -> "Disconnected."
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
@@ -159,7 +173,9 @@ private fun PostRow(
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(post.title.ifBlank { post.platform }, fontWeight = FontWeight.SemiBold)
             Text("${post.platform} • ${post.status}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Stage: ${post.pipelineStage} • Quality: ${post.qualityStatus}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             if (post.caption.isNotBlank()) Text(post.caption.take(160) + if (post.caption.length > 160) "..." else "", style = MaterialTheme.typography.bodySmall)
+            if (post.qualityReport.isNotBlank()) Text(post.qualityReport.take(180), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (post.status == "PENDING_APPROVAL" || post.status == "DRAFT") {
                     Button(onClick = onApprove) { Text("Approve") }

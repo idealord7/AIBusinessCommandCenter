@@ -5,11 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.royenterprise.aibusiness.data.local.db.dao.AuditLogDao
 import com.royenterprise.aibusiness.data.local.db.dao.ProductItemDao
+import com.royenterprise.aibusiness.data.local.db.dao.ScheduledPostDao
 import com.royenterprise.aibusiness.data.local.db.entity.AuditLogEntity
 import com.royenterprise.aibusiness.data.local.db.entity.ProductItemEntity
+import com.royenterprise.aibusiness.data.local.db.entity.ScheduledPostEntity
 import com.royenterprise.aibusiness.data.local.db.entity.WorkspaceEntity
 import com.royenterprise.aibusiness.data.remote.GoogleSheetsService
 import com.royenterprise.aibusiness.data.repository.WorkspaceRepository
+import com.royenterprise.aibusiness.domain.usecase.QualityController
 import com.royenterprise.aibusiness.security.AiProviderRouter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,8 +37,10 @@ class StudioViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val workspaceRepository: WorkspaceRepository,
     private val productItemDao: ProductItemDao,
+    private val scheduledPostDao: ScheduledPostDao,
     private val sheetsService: GoogleSheetsService,
     private val aiProviderRouter: AiProviderRouter,
+    private val qualityController: QualityController,
     private val auditLogDao: AuditLogDao
 ) : ViewModel() {
 
@@ -108,9 +113,7 @@ class StudioViewModel @Inject constructor(
             _state.update { it.copy(isLoading = true, message = "Generating caption & voiceover script...") }
             val prompt = buildString {
                 appendLine("Create sales content for a local business product.")
-                appendLine("Business: ${ws.name}")
-                appendLine("Tone: ${ws.brandTone}")
-                appendLine("Language: ${ws.primaryLanguage} with ${ws.secondaryLanguage} mix where natural.")
+                appendLine(ws.brainPromptBlock())
                 appendLine("Product: ${product.productName}")
                 appendLine("Category: ${product.category}")
                 appendLine("Price: ${product.price}")
@@ -124,6 +127,7 @@ class StudioViewModel @Inject constructor(
                 appendLine("2) Hashtags")
                 appendLine("3) Short voiceover script (30-45 sec)")
                 appendLine("4) WhatsApp Status text")
+                appendLine("5) Suggested image/banner prompt using reference product photo")
             }
             when (val result = aiProviderRouter.generateText(prompt, AiProviderRouter.TaskType.CAPTION_WRITING)) {
                 is AiProviderRouter.AiResult.Success -> {
@@ -142,9 +146,10 @@ class StudioViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, message = "Generating promotional image...") }
             val prompt = "Professional product promotional photo for ${product.productName}. Category: ${product.category}. " +
-                "Business: ${ws.name}. Style: clean, high-conversion social media ad, premium lighting, realistic. " +
+                "Business: ${ws.name}. Brand tone: ${ws.brandTone}. Target audience: ${ws.targetAudience}. " +
+                "Style: clean, high-conversion social media ad, premium lighting, realistic, Bangladesh local-business friendly. " +
                 "Include space for offer text. Product description: ${product.description}. " +
-                "Use the reference product photo as the product identity/source."
+                "Use the reference product photo as the product identity/source. Do not invent unverified claims."
             when (val result = aiProviderRouter.generateImage(prompt = prompt, referenceImageUrl = product.referenceImageUrl)) {
                 is AiProviderRouter.AiResult.Success -> {
                     val file = aiProviderRouter.saveBytesToCache(result.data.bytes, "promo_${product.id}", "png", context.cacheDir)
@@ -194,6 +199,61 @@ class StudioViewModel @Inject constructor(
             )
             productItemDao.upsert(product)
             _state.update { it.copy(message = "Product added locally. You can sync/push to sheet.") }
+        }
+    }
+
+    fun queueGeneratedPost(platform: String) {
+        val ws = _state.value.workspace ?: return
+        val product = _state.value.selectedProduct ?: return
+        val caption = _state.value.generatedCaption.ifBlank { "${product.productName} - ${product.description}" }
+        viewModelScope.launch {
+            val base = ScheduledPostEntity(
+                workspaceId = ws.id,
+                productId = product.id,
+                platform = platform,
+                title = "${product.productName} ${platform.lowercase()} post",
+                caption = caption,
+                hashtags = product.keywords,
+                mediaLocalPath = _state.value.generatedImagePath,
+                mediaUrl = product.referenceImageUrl,
+                voiceLocalPath = _state.value.generatedVoicePath,
+                scheduledAt = System.currentTimeMillis() + 60 * 60 * 1000,
+                status = "DRAFT",
+                pipelineStage = "DRAFT_ASSET_READY",
+                qualityStatus = "NOT_CHECKED",
+                approvalRequired = ws.approvalBeforeSendEnabled,
+                autoPost = ws.autoPostEnabled
+            )
+            val quality = qualityController.checkPost(base, ws)
+            val finalStatus = when {
+                quality.status == "REJECTED" -> "DRAFT"
+                quality.status == "NEEDS_REVIEW" -> "PENDING_APPROVAL"
+                ws.autoPostEnabled && !ws.approvalBeforeSendEnabled -> "SCHEDULED"
+                else -> "PENDING_APPROVAL"
+            }
+            val finalStage = when (finalStatus) {
+                "SCHEDULED" -> "SCHEDULED"
+                "PENDING_APPROVAL" -> "QUALITY_CHECKED"
+                else -> "DRAFT_ASSET_READY"
+            }
+            scheduledPostDao.upsert(
+                base.copy(
+                    caption = quality.normalizedCaption,
+                    status = finalStatus,
+                    pipelineStage = finalStage,
+                    qualityStatus = quality.status,
+                    qualityReport = quality.report
+                )
+            )
+            auditLogDao.insert(
+                AuditLogEntity(
+                    workspaceId = ws.id,
+                    type = "QUALITY_GATE",
+                    message = "Post queued for $platform with quality=${quality.status}",
+                    status = if (quality.status == "REJECTED") "ERROR" else "SUCCESS"
+                )
+            )
+            _state.update { it.copy(message = "Queued for $platform. Quality: ${quality.status}. Stage: $finalStage") }
         }
     }
 

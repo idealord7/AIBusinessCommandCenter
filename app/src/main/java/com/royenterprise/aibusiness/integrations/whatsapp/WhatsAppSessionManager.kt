@@ -138,9 +138,11 @@ class WhatsAppSessionManager @Inject constructor(
         ws.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         ws.userAgentString = WEBVIEW_USER_AGENT
         ws.cacheMode = WebSettings.LOAD_DEFAULT
-        ws.mediaPlaybackRequiresUserGesture = true
+        ws.mediaPlaybackRequiresUserGesture = false
         ws.allowFileAccess = true
         ws.allowContentAccess = true
+        ws.setSupportMultipleWindows(false)
+        ws.javaScriptCanOpenWindowsAutomatically = true
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -148,7 +150,7 @@ class WhatsAppSessionManager @Inject constructor(
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                _state.value = _state.value.copy(state = SessionState.LOADING)
+                _state.value = _state.value.copy(state = SessionState.LOADING, lastError = "")
                 onStateChange(SessionState.LOADING)
             }
 
@@ -156,27 +158,37 @@ class WhatsAppSessionManager @Inject constructor(
                 val currentUrl = url.orEmpty()
                 // Heuristic: WhatsApp Web shows QR canvas when not authenticated; chats when authenticated.
                 view?.evaluateJavascript(
-                    "(function(){return {hasQr: !!document.querySelector('canvas'), hasChat: !!document.querySelector('[data-testid=\"chat-list\"], [aria-label=\"Chat list\"] , div[role=\"grid\"]'), title: document.title};})()"
+                    "(function(){try{return JSON.stringify({hasQr: !!document.querySelector('canvas[aria-label*=\"Scan\"], canvas'), hasChat: !!document.querySelector('[data-testid=\"chat-list\"], [aria-label=\"Chat list\"], div[role=\"grid\"], #pane-side'), title: document.title});}catch(e){return JSON.stringify({hasQr:false,hasChat:false,title:document.title});}})()"
                 ) { raw ->
-                    val text = raw?.trim('"') ?: ""
-                    val hasQr = text.contains("hasQr:true") || text.contains("hasQr\":true")
-                    val hasChat = text.contains("hasChat:true") || text.contains("hasChat\":true")
+                    val text = raw?.trim()?.removeSurrounding("\"")?.replace("\\\"", "\"") ?: ""
+                    val hasQr = text.contains("\"hasQr\":true")
+                    val hasChat = text.contains("\"hasChat\":true")
                     val next = when {
                         hasChat -> SessionState.AUTHENTICATED
                         hasQr || currentUrl.contains("web.whatsapp.com") -> SessionState.QR_READY
-                        else -> SessionState.LOADING
+                        currentUrl.isBlank() -> SessionState.ERROR
+                        else -> SessionState.QR_READY
                     }
-                    _state.value = _state.value.copy(state = next, webViewAttached = true)
+                    _state.value = _state.value.copy(state = next, webViewAttached = true, lastError = "")
                     onStateChange(next)
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    val msg = error?.description?.toString() ?: "WebView load error"
+                    _state.value = _state.value.copy(state = SessionState.ERROR, lastError = msg)
+                    onStateChange(SessionState.ERROR)
                 }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
-                return if (uri.host?.contains("whatsapp.com") == true) false else {
-                    // Block external navigation from the session container.
-                    true
-                }
+                return if (uri.host?.contains("whatsapp.com") == true) false else true
             }
         }
     }

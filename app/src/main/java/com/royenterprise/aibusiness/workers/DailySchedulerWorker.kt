@@ -50,7 +50,8 @@ class DailySchedulerWorker @AssistedInject constructor(
     private val productItemDao: ProductItemDao,
     private val scheduledPostDao: ScheduledPostDao,
     private val auditLogDao: AuditLogDao,
-    private val aiProviderRouter: AiProviderRouter
+    private val aiProviderRouter: AiProviderRouter,
+    private val qualityController: com.royenterprise.aibusiness.domain.usecase.QualityController
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
@@ -166,9 +167,7 @@ class DailySchedulerWorker @AssistedInject constructor(
         for (product in products) {
             val prompt = buildString {
                 appendLine("Create a social media post for a local business.")
-                appendLine("Business/Workspace: ${workspace.name}")
-                appendLine("Brand tone: ${workspace.brandTone}")
-                appendLine("Language: ${workspace.primaryLanguage} primary, ${workspace.secondaryLanguage} secondary.")
+                appendLine(workspace.brainPromptBlock())
                 appendLine("Product: ${product.productName}")
                 appendLine("Category: ${product.category}")
                 appendLine("Price: ${product.price}")
@@ -177,7 +176,7 @@ class DailySchedulerWorker @AssistedInject constructor(
                 appendLine("Keywords: ${product.keywords}")
                 appendLine("Reference image URL: ${product.referenceImageUrl}")
                 appendLine()
-                appendLine("Return: 1) a catchy caption, 2) 8-12 hashtags, 3) a short voiceover script. Keep it sales-focused and respectful.")
+                appendLine("Return: 1) a catchy caption, 2) 8-12 hashtags, 3) a short voiceover script, 4) WhatsApp Status text. Keep it sales-focused, respectful, and factual.")
             }
 
             val ai = aiProviderRouter.generateText(
@@ -192,8 +191,7 @@ class DailySchedulerWorker @AssistedInject constructor(
             }
 
             val scheduledAt = nextSlotMillis(workspace.dailyPostHour, workspace.dailyPostMinute)
-            val status = if (workspace.autoPostEnabled && !workspace.approvalBeforeSendEnabled) "SCHEDULED" else "PENDING_APPROVAL"
-            val post = ScheduledPostEntity(
+            val basePost = ScheduledPostEntity(
                 workspaceId = workspace.id,
                 productId = product.id,
                 platform = "FACEBOOK_PAGE",
@@ -203,10 +201,31 @@ class DailySchedulerWorker @AssistedInject constructor(
                 mediaLocalPath = "",
                 mediaUrl = product.referenceImageUrl,
                 scheduledAt = scheduledAt,
-                status = status,
+                status = "DRAFT",
+                pipelineStage = "DRAFT_ASSET_READY",
+                qualityStatus = "NOT_CHECKED",
                 approvalRequired = workspace.approvalBeforeSendEnabled,
                 autoPost = workspace.autoPostEnabled,
                 analyticsNotes = "Auto-drafted by DailySchedulerWorker"
+            )
+            val quality = qualityController.checkPost(basePost, workspace)
+            val finalStatus = when {
+                quality.status == "REJECTED" -> "DRAFT"
+                quality.status == "NEEDS_REVIEW" -> "PENDING_APPROVAL"
+                workspace.autoPostEnabled && !workspace.approvalBeforeSendEnabled -> "SCHEDULED"
+                else -> "PENDING_APPROVAL"
+            }
+            val finalStage = when (finalStatus) {
+                "SCHEDULED" -> "SCHEDULED"
+                "PENDING_APPROVAL" -> "QUALITY_CHECKED"
+                else -> "DRAFT_ASSET_READY"
+            }
+            val post = basePost.copy(
+                status = finalStatus,
+                pipelineStage = finalStage,
+                qualityStatus = quality.status,
+                qualityReport = quality.report,
+                caption = quality.normalizedCaption.ifBlank { content }
             )
             scheduledPostDao.upsert(post)
             created++
