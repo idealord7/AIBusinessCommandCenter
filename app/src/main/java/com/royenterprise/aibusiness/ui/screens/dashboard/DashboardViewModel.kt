@@ -3,10 +3,13 @@ package com.royenterprise.aibusiness.ui.screens.dashboard
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.royenterprise.aibusiness.data.local.db.dao.DueCustomerDao
+import com.royenterprise.aibusiness.data.local.db.dao.MainBrainDao
 import com.royenterprise.aibusiness.data.local.db.dao.ProductItemDao
 import com.royenterprise.aibusiness.data.local.db.dao.ScheduledPostDao
 import com.royenterprise.aibusiness.data.local.db.entity.DueCustomerEntity
+import com.royenterprise.aibusiness.data.local.db.entity.MainBrainEventEntity
 import com.royenterprise.aibusiness.data.local.db.entity.ScheduledPostEntity
+import com.royenterprise.aibusiness.data.local.db.entity.SubBrainStatusEntity
 import com.royenterprise.aibusiness.data.local.db.entity.WorkspaceEntity
 import com.royenterprise.aibusiness.data.repository.WorkspaceRepository
 import com.royenterprise.aibusiness.domain.usecase.MainBrainOrchestrator
@@ -37,7 +40,9 @@ data class DashboardUiState(
     val brainIsThinking: Boolean = false,
     val brainMessages: List<BrainChatMessage> = listOf(
         BrainChatMessage("brain", "আমি Main Brain। আপনি Bengali বা English-এ কমান্ড দিন। আমি CRM, Product Studio, Social Growth, এবং Quality/Safety sub-brains-এ কাজ ভাগ করে দেব।")
-    )
+    ),
+    val subBrainStatuses: List<SubBrainStatusEntity> = emptyList(),
+    val brainHistory: List<MainBrainEventEntity> = emptyList()
 )
 
 @HiltViewModel
@@ -47,6 +52,7 @@ class DashboardViewModel @Inject constructor(
     private val dueCustomerDao: DueCustomerDao,
     private val productItemDao: ProductItemDao,
     private val scheduledPostDao: ScheduledPostDao,
+    private val mainBrainDao: MainBrainDao,
     private val mainBrainOrchestrator: MainBrainOrchestrator
 ) : ViewModel() {
 
@@ -59,6 +65,20 @@ class DashboardViewModel @Inject constructor(
             workspaceRepository.ensureActiveWorkspace()
         }
         observe()
+        observeBrain()
+    }
+
+    private fun observeBrain() {
+        viewModelScope.launch {
+            mainBrainDao.observeSubBrainStatuses().collect { statuses ->
+                _state.update { it.copy(subBrainStatuses = statuses) }
+            }
+        }
+        viewModelScope.launch {
+            mainBrainDao.observeEvents(null, 20).collect { events ->
+                _state.update { it.copy(brainHistory = events) }
+            }
+        }
     }
 
     private fun observe() {

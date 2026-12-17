@@ -80,6 +80,38 @@ fun DashboardScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Sub-Brains Status & History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Main Brain monitors every sub-brain's last action, run time, and health.", style = MaterialTheme.typography.bodySmall)
+                    val statuses = if (state.subBrainStatuses.isEmpty()) listOf(
+                        "CRM & Due Reminder Sub-Brain" to "IDLE",
+                        "Product & Media Studio Sub-Brain" to "IDLE",
+                        "Social & Growth Sub-Brain" to "IDLE",
+                        "Quality & Safety Guard Sub-Brain" to "IDLE"
+                    ) else state.subBrainStatuses.map { it.subBrainName to it.status }
+                    statuses.forEach { (name, status) ->
+                        val detail = state.subBrainStatuses.firstOrNull { it.subBrainName == name }
+                        Card {
+                            Column(Modifier.padding(10.dp)) {
+                                Text("$name — ${detail?.status ?: status}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                Text("Last action: ${detail?.lastAction?.ifBlank { "No action yet" } ?: "No action yet"}", style = MaterialTheme.typography.bodySmall)
+                                Text("Last run: ${detail?.lastRunAt?.takeIf { it > 0 }?.let { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(it)) } ?: "Never"}", style = MaterialTheme.typography.bodySmall)
+                                if (!detail?.lastError.isNullOrBlank()) Text("Error: ${detail?.lastError}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    if (state.brainHistory.isNotEmpty()) {
+                        Text("Recent Main Brain Decisions", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                        state.brainHistory.take(5).forEach { event ->
+                            Text("• ${event.userCommand.take(60)} → ${event.delegatedSubBrains} (${event.status})", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))

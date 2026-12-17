@@ -28,4 +28,5 @@ object DatabaseModule {
     @Provides fun provideScheduledPostDao(db: AppDatabase): ScheduledPostDao = db.scheduledPostDao()
     @Provides fun provideAuditLogDao(db: AppDatabase): AuditLogDao = db.auditLogDao()
     @Provides fun provideConnectedAccountDao(db: AppDatabase): ConnectedAccountDao = db.connectedAccountDao()
+    @Provides fun provideMainBrainDao(db: AppDatabase): MainBrainDao = db.mainBrainDao()
 }

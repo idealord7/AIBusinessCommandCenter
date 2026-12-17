@@ -12,9 +12,11 @@ import com.royenterprise.aibusiness.data.local.db.entity.*
         ProductItemEntity::class,
         ScheduledPostEntity::class,
         AuditLogEntity::class,
-        ConnectedAccountEntity::class
+        ConnectedAccountEntity::class,
+        MainBrainEventEntity::class,
+        SubBrainStatusEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,4 +26,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun scheduledPostDao(): ScheduledPostDao
     abstract fun auditLogDao(): AuditLogDao
     abstract fun connectedAccountDao(): ConnectedAccountDao
+    abstract fun mainBrainDao(): MainBrainDao
 }

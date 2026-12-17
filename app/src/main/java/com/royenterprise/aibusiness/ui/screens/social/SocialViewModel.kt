@@ -163,7 +163,7 @@ class SocialViewModel @Inject constructor(
         }
     }
 
-    fun addConnectedAccount(platform: String, label: String, accountId: String, tokenOrNote: String, sessionMode: String) {
+    fun saveConnectedAccount(existingId: Long?, platform: String, label: String, accountId: String, tokenOrNote: String, sessionMode: String) {
         val ws = _state.value.workspace ?: return
         if (label.isBlank()) {
             _state.update { it.copy(message = "Account label is required.") }
@@ -172,6 +172,7 @@ class SocialViewModel @Inject constructor(
         viewModelScope.launch {
             connectedAccountDao.upsert(
                 ConnectedAccountEntity(
+                    id = existingId ?: 0,
                     workspaceId = ws.id,
                     platform = platform,
                     accountLabel = label.trim(),
@@ -181,10 +182,11 @@ class SocialViewModel @Inject constructor(
                     sessionMode = sessionMode,
                     status = when {
                         tokenOrNote.isNotBlank() -> "TOKEN_SAVED"
-                        sessionMode == "WEBVIEW" -> "NEEDS_LOGIN"
+                        sessionMode == "WEBVIEW" || sessionMode == "OAUTH" -> "NEEDS_LOGIN"
                         else -> "NEEDS_LOGIN"
                     },
-                    notes = if (sessionMode == "BRIDGE") "Bridge/WebView session" else ""
+                    notes = "Saved for ${ws.name}",
+                    updatedAt = System.currentTimeMillis()
                 )
             )
             _state.update { it.copy(message = "$platform account saved for ${ws.name}.") }
@@ -195,11 +197,28 @@ class SocialViewModel @Inject constructor(
         viewModelScope.launch { connectedAccountDao.upsert(account.copy(status = "CONNECTED", updatedAt = System.currentTimeMillis())) }
     }
 
+    fun markAccountActive(account: ConnectedAccountEntity) {
+        viewModelScope.launch {
+            // Mark selected account as ACTIVE; keep others as-is (simple per-account status).
+            connectedAccountDao.upsert(account.copy(status = "ACTIVE", updatedAt = System.currentTimeMillis()))
+            _state.update { it.copy(message = "Active account set: ${account.accountLabel}") }
+        }
+    }
+
     fun markAccountNeedsLogin(account: ConnectedAccountEntity) {
         viewModelScope.launch { connectedAccountDao.upsert(account.copy(status = "NEEDS_LOGIN", updatedAt = System.currentTimeMillis())) }
     }
 
     fun deleteAccount(account: ConnectedAccountEntity) {
         viewModelScope.launch { connectedAccountDao.delete(account) }
+    }
+
+    fun testAccount(account: ConnectedAccountEntity) {
+        val msg = when {
+            account.accessToken.isNotBlank() -> "Token/session note present for ${account.accountLabel}. Manual/API verification still required for live publishing."
+            account.sessionMode == "OAUTH" || account.sessionMode == "WEBVIEW" -> "${account.accountLabel} needs interactive login. Use Open Login."
+            else -> "${account.accountLabel} has no token. Add token or login."
+        }
+        _state.update { it.copy(message = msg) }
     }
 }

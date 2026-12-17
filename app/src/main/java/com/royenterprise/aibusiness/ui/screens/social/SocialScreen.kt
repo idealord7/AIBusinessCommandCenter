@@ -1,7 +1,10 @@
 package com.royenterprise.aibusiness.ui.screens.social
 
 import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -75,8 +78,9 @@ fun SocialScreen(viewModel: SocialViewModel = hiltViewModel()) {
         item {
             AccountManagerCard(
                 accounts = state.connectedAccounts,
-                onAdd = viewModel::addConnectedAccount,
-                onConnect = viewModel::markAccountConnected,
+                onSave = viewModel::saveConnectedAccount,
+                onActive = viewModel::markAccountActive,
+                onTest = viewModel::testAccount,
                 onNeedsLogin = viewModel::markAccountNeedsLogin,
                 onDelete = viewModel::deleteAccount
             )
@@ -154,6 +158,11 @@ private fun WhatsAppWebViewCard(manager: WhatsAppSessionManager) {
                 },
                 style = MaterialTheme.typography.bodySmall
             )
+            Text("URL: ${waState.currentUrl.ifBlank { "https://web.whatsapp.com" }}", style = MaterialTheme.typography.bodySmall)
+            Text("Progress: ${waState.progress}%", style = MaterialTheme.typography.bodySmall)
+            if (waState.lastError.isNotBlank()) {
+                Text("Error: ${waState.lastError}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
@@ -168,7 +177,7 @@ private fun WhatsAppWebViewCard(manager: WhatsAppSessionManager) {
                 OutlinedButton(onClick = { webViewRef?.reload() }) { Text("Reload") }
                 OutlinedButton(onClick = { webViewRef?.let { manager.clearSession(it); manager.loadWhatsAppWeb(it) } }) { Text("Reset Session") }
             }
-            Text("If QR is blank, tap Reload or use Bridge mode. Some devices block WhatsApp Web inside WebView.", style = MaterialTheme.typography.bodySmall)
+            Text("If QR is blank/blocked, use Bridge mode. WhatsApp Web may restrict embedded WebViews on some devices.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -198,25 +207,59 @@ private fun PostRow(
     }
 }
  
+
 @Composable
 private fun AccountManagerCard(
     accounts: List<com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity>,
-    onAdd: (platform: String, label: String, accountId: String, tokenOrNote: String, sessionMode: String) -> Unit,
-    onConnect: (com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity) -> Unit,
+    onSave: (existingId: Long?, platform: String, label: String, accountId: String, tokenOrNote: String, sessionMode: String) -> Unit,
+    onActive: (com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity) -> Unit,
+    onTest: (com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity) -> Unit,
     onNeedsLogin: (com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity) -> Unit,
     onDelete: (com.royenterprise.aibusiness.data.local.db.entity.ConnectedAccountEntity) -> Unit
 ) {
+    var editingId by remember { mutableStateOf<Long?>(null) }
     var platform by remember { mutableStateOf("FACEBOOK_PAGE") }
     var label by remember { mutableStateOf("") }
     var accountId by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("OAUTH") }
+    var loginUrl by remember { mutableStateOf<String?>(null) }
     val platforms = listOf("FACEBOOK_PAGE", "INSTAGRAM", "YOUTUBE", "WHATSAPP")
+
+    if (loginUrl != null) {
+        AlertDialog(
+            onDismissRequest = { loginUrl = null },
+            confirmButton = { TextButton(onClick = { loginUrl = null }) { Text("Done") } },
+            title = { Text("Interactive Login") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Sign in, then return and save token/page/channel ID if needed.", style = MaterialTheme.typography.bodySmall)
+                    AndroidView(
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.databaseEnabled = true
+                                settings.loadsImagesAutomatically = true
+                                settings.userAgentString = com.royenterprise.aibusiness.integrations.whatsapp.WhatsAppSessionManager.WEBVIEW_USER_AGENT
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                webChromeClient = WebChromeClient()
+                                webViewClient = WebViewClient()
+                                loadUrl(loginUrl!!)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(420.dp)
+                    )
+                }
+            }
+        )
+    }
 
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Multi-Account Manager (per workspace)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("Add/switch/remove FB Pages, Instagram, YouTube channels, and WhatsApp accounts for the active workspace.", style = MaterialTheme.typography.bodySmall)
+            Text("Add/switch/remove FB Pages, Instagram, YouTube channels, and WhatsApp sessions for the active workspace.", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 platforms.forEach { p ->
                     FilterChip(selected = platform == p, onClick = { platform = p }, label = { Text(p.take(4)) })
@@ -230,10 +273,22 @@ private fun AccountManagerCard(
                     FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.take(4)) })
                 }
             }
-            Button(onClick = {
-                onAdd(platform, label, accountId, token, mode)
-                label = ""; accountId = ""; token = ""
-            }) { Text("Add Account") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    onSave(editingId, platform, label, accountId, token, mode)
+                    editingId = null; label = ""; accountId = ""; token = ""
+                }) { Text(if (editingId == null) "Save Account" else "Update Account") }
+                if (mode == "OAUTH" || mode == "WEBVIEW") {
+                    OutlinedButton(onClick = {
+                        loginUrl = when (platform) {
+                            "FACEBOOK_PAGE", "INSTAGRAM" -> "https://www.facebook.com/login.php"
+                            "YOUTUBE" -> "https://accounts.google.com/ServiceLogin?service=youtube"
+                            "WHATSAPP" -> "https://web.whatsapp.com"
+                            else -> "https://www.google.com"
+                        }
+                    }) { Text("Open Login") }
+                }
+            }
 
             if (accounts.isEmpty()) {
                 Text("No connected accounts yet for this workspace.", style = MaterialTheme.typography.bodySmall)
@@ -244,9 +299,20 @@ private fun AccountManagerCard(
                             Text("${account.platform} • ${account.accountLabel}", fontWeight = FontWeight.SemiBold)
                             Text("ID: ${account.accountIdOrHandle.ifBlank { "-" }} • Status: ${account.status} • Mode: ${account.sessionMode}", style = MaterialTheme.typography.bodySmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { onConnect(account) }) { Text("Connected") }
+                                OutlinedButton(onClick = { onActive(account) }) { Text("Active") }
+                                OutlinedButton(onClick = { onTest(account) }) { Text("Test") }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    editingId = account.id
+                                    platform = account.platform
+                                    label = account.accountLabel
+                                    accountId = account.accountIdOrHandle
+                                    token = account.accessToken
+                                    mode = account.sessionMode.ifBlank { "MANUAL" }
+                                }) { Text("Edit") }
                                 OutlinedButton(onClick = { onNeedsLogin(account) }) { Text("Needs Login") }
-                                TextButton(onClick = { onDelete(account) }) { Text("Remove") }
+                                TextButton(onClick = { onDelete(account) }) { Text("Delete") }
                             }
                         }
                     }

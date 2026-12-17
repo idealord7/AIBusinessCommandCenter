@@ -59,7 +59,9 @@ class WhatsAppSessionManager @Inject constructor(
         val lastError: String = "",
         val lastQrHint: String = "Scan QR code from WhatsApp > Linked Devices",
         val bridgeUrl: String = "",
-        val webViewAttached: Boolean = false
+        val webViewAttached: Boolean = false,
+        val currentUrl: String = "",
+        val progress: Int = 0
     )
 
     data class ReminderMessage(
@@ -130,6 +132,7 @@ class WhatsAppSessionManager @Inject constructor(
 
     @SuppressLint("SetJavaScriptEnabled")
     fun configureWebView(webView: WebView, onStateChange: (SessionState) -> Unit = {}) {
+        WebView.setWebContentsDebuggingEnabled(true)
         val ws = webView.settings
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
@@ -152,29 +155,35 @@ class WhatsAppSessionManager @Inject constructor(
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                _state.value = _state.value.copy(progress = newProgress, currentUrl = view?.url ?: _state.value.currentUrl)
+            }
+        }
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                _state.value = _state.value.copy(state = SessionState.LOADING, lastError = "")
+                _state.value = _state.value.copy(state = SessionState.LOADING, lastError = "", currentUrl = url.orEmpty(), progress = 0)
                 onStateChange(SessionState.LOADING)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val currentUrl = url.orEmpty()
+                _state.value = _state.value.copy(currentUrl = currentUrl, progress = 100)
                 // Heuristic: WhatsApp Web shows QR canvas when not authenticated; chats when authenticated.
                 view?.evaluateJavascript(
-                    "(function(){try{return JSON.stringify({hasQr: !!document.querySelector('canvas[aria-label*=\"Scan\"], canvas'), hasChat: !!document.querySelector('[data-testid=\"chat-list\"], [aria-label=\"Chat list\"], div[role=\"grid\"], #pane-side'), title: document.title});}catch(e){return JSON.stringify({hasQr:false,hasChat:false,title:document.title});}})()"
+                    "(function(){try{return JSON.stringify({hasQr: !!document.querySelector('canvas[aria-label*=\"Scan\"], canvas'), hasChat: !!document.querySelector('[data-testid=\"chat-list\"], [aria-label=\"Chat list\"], div[role=\"grid\"], #pane-side'), title: document.title, href: location.href});}catch(e){return JSON.stringify({hasQr:false,hasChat:false,title:document.title,href:location.href});}})()"
                 ) { raw ->
                     val text = raw?.trim()?.removeSurrounding("\"")?.replace("\\\"", "\"") ?: ""
                     val hasQr = text.contains("\"hasQr\":true")
                     val hasChat = text.contains("\"hasChat\":true")
                     val next = when {
                         hasChat -> SessionState.AUTHENTICATED
-                        hasQr || currentUrl.contains("web.whatsapp.com") -> SessionState.QR_READY
+                        hasQr -> SessionState.QR_READY
+                        currentUrl.contains("web.whatsapp.com") -> SessionState.QR_READY
                         currentUrl.isBlank() -> SessionState.ERROR
                         else -> SessionState.QR_READY
                     }
-                    _state.value = _state.value.copy(state = next, webViewAttached = true, lastError = "")
+                    _state.value = _state.value.copy(state = next, webViewAttached = true, lastError = if (next == SessionState.ERROR) "Unexpected blank page" else "")
                     onStateChange(next)
                 }
             }
@@ -185,15 +194,16 @@ class WhatsAppSessionManager @Inject constructor(
                 error: android.webkit.WebResourceError?
             ) {
                 if (request?.isForMainFrame == true) {
-                    val msg = error?.description?.toString() ?: "WebView load error"
-                    _state.value = _state.value.copy(state = SessionState.ERROR, lastError = msg)
+                    val msg = "WebView error ${error?.errorCode}: ${error?.description ?: "load failed"}"
+                    _state.value = _state.value.copy(state = SessionState.ERROR, lastError = msg, currentUrl = request.url?.toString() ?: _state.value.currentUrl)
                     onStateChange(SessionState.ERROR)
                 }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
-                return if (uri.host?.contains("whatsapp.com") == true) false else true
+                val host = uri.host.orEmpty()
+                return if (host.contains("whatsapp.com") || host.contains("whatsapp.net")) false else true
             }
         }
     }
@@ -408,8 +418,8 @@ class WhatsAppSessionManager @Inject constructor(
     }
 
     companion object {
-        // Desktop UA helps WhatsApp Web load in WebView instead of redirecting to mobile page.
+        // Desktop Chrome UA helps WhatsApp Web render QR in WebView instead of redirecting to mobile page.
         const val WEBVIEW_USER_AGENT =
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     }
 }
