@@ -44,4 +44,7 @@ interface WorkspaceDao {
 
     @Query("SELECT COUNT(*) FROM workspaces")
     suspend fun count(): Int
+
+    @Query("SELECT * FROM workspaces ORDER BY isActive DESC, updatedAt DESC")
+    suspend fun getAllOnce(): List<WorkspaceEntity>
 }

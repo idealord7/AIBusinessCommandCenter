@@ -65,39 +65,34 @@ class DashboardViewModel @Inject constructor(
             workspaceRepository.ensureActiveWorkspace()
         }
         observe()
-        observeBrain()
-    }
-
-    private fun observeBrain() {
-        viewModelScope.launch {
-            mainBrainDao.observeSubBrainStatuses().collect { statuses ->
-                _state.update { it.copy(subBrainStatuses = statuses) }
-            }
-        }
-        viewModelScope.launch {
-            mainBrainDao.observeEvents(null, 20).collect { events ->
-                _state.update { it.copy(brainHistory = events) }
-            }
-        }
     }
 
     private fun observe() {
-        viewModelScope.launch {
-            workspaceRepository.observeActive().collectLatest { active ->
-                _state.update { it.copy(activeWorkspace = active) }
-                if (active != null) observeWorkspace(active.id)
-            }
-        }
         viewModelScope.launch {
             workspaceRepository.observeAll().collect { list ->
                 _state.update { it.copy(workspaces = list) }
             }
         }
-    }
 
-    private fun observeWorkspace(workspaceId: Long) {
         viewModelScope.launch {
-            dueCustomerDao.observeOutstanding(workspaceId).collect { dues ->
+            workspaceRepository.observeActive().collectLatest { active ->
+                _state.update {
+                    it.copy(
+                        activeWorkspace = active,
+                        brainMessages = listOf(
+                            BrainChatMessage("brain", "Main Brain active for ${active?.name ?: "no workspace"}. Commands are scoped to this workspace only.")
+                        )
+                    )
+                }
+            }
+        }
+
+        val activeIdFlow = workspaceRepository.observeActive().map { it?.id ?: -1L }.distinctUntilChanged()
+
+        viewModelScope.launch {
+            activeIdFlow.flatMapLatest { id ->
+                if (id <= 0L) flowOf(emptyList()) else dueCustomerDao.observeOutstanding(id)
+            }.collect { dues ->
                 val total = dues.sumOf { if (it.remainingAmount > 0) it.remainingAmount else (it.dueAmount - it.paidAmount).coerceAtLeast(0.0) }
                 _state.update {
                     it.copy(
@@ -109,13 +104,17 @@ class DashboardViewModel @Inject constructor(
                 }
             }
         }
+
         viewModelScope.launch {
-            productItemDao.observeCount(workspaceId).collect { count ->
-                _state.update { it.copy(productCount = count) }
-            }
+            activeIdFlow.flatMapLatest { id ->
+                if (id <= 0L) flowOf(0) else productItemDao.observeCount(id)
+            }.collect { count -> _state.update { it.copy(productCount = count) } }
         }
+
         viewModelScope.launch {
-            scheduledPostDao.observePending(workspaceId).collect { posts ->
+            activeIdFlow.flatMapLatest { id ->
+                if (id <= 0L) flowOf(emptyList()) else scheduledPostDao.observePending(id)
+            }.collect { posts ->
                 _state.update {
                     it.copy(
                         pendingPosts = posts.size,
@@ -124,6 +123,18 @@ class DashboardViewModel @Inject constructor(
                     )
                 }
             }
+        }
+
+        viewModelScope.launch {
+            activeIdFlow.flatMapLatest { id ->
+                if (id <= 0L) flowOf(emptyList()) else mainBrainDao.observeSubBrainStatuses(id)
+            }.collect { statuses -> _state.update { it.copy(subBrainStatuses = statuses) } }
+        }
+
+        viewModelScope.launch {
+            activeIdFlow.flatMapLatest { id ->
+                if (id <= 0L) flowOf(emptyList()) else mainBrainDao.observeEvents(id, 20)
+            }.collect { events -> _state.update { it.copy(brainHistory = events) } }
         }
     }
 

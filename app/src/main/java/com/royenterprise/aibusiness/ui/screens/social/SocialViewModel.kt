@@ -54,28 +54,17 @@ class SocialViewModel @Inject constructor(
         viewModelScope.launch {
             workspaceRepository.observeActive().collectLatest { ws ->
                 _state.update { it.copy(workspace = ws) }
-                if (ws != null) {
-                    whatsAppSessionManager.configureForWorkspace(ws)
-                    observePosts(ws.id)
-                    observeAccounts(ws.id)
-                }
+                if (ws != null) whatsAppSessionManager.configureForWorkspace(ws)
             }
         }
-    }
-
-    private fun observeAccounts(workspaceId: Long) {
+        val activeIdFlow = workspaceRepository.observeActive().map { it?.id ?: -1L }.distinctUntilChanged()
         viewModelScope.launch {
-            connectedAccountDao.observeByWorkspace(workspaceId).collect { accounts ->
-                _state.update { it.copy(connectedAccounts = accounts) }
-            }
+            activeIdFlow.flatMapLatest { id -> if (id <= 0L) flowOf(emptyList()) else connectedAccountDao.observeByWorkspace(id) }
+                .collect { accounts -> _state.update { it.copy(connectedAccounts = accounts) } }
         }
-    }
-
-    private fun observePosts(workspaceId: Long) {
         viewModelScope.launch {
-            scheduledPostDao.observeByWorkspace(workspaceId).collect { posts ->
-                _state.update { it.copy(posts = posts) }
-            }
+            activeIdFlow.flatMapLatest { id -> if (id <= 0L) flowOf(emptyList()) else scheduledPostDao.observeByWorkspace(id) }
+                .collect { posts -> _state.update { it.copy(posts = posts) } }
         }
     }
 

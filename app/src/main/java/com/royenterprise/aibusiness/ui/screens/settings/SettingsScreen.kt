@@ -93,7 +93,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
             )
         }
 
-        item { Text("Audit / Activity Log", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
+        item { Text("Audit / Activity Log (Active Workspace)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
         if (state.logs.isEmpty()) {
             item { Text("No logs yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else {
@@ -183,6 +183,7 @@ private fun WorkspaceEditor(
     var competitorNotes by remember(workspace.id) { mutableStateOf(workspace.competitorNotes) }
     var approval by remember(workspace.id) { mutableStateOf(workspace.approvalBeforeSendEnabled) }
     var autoPost by remember(workspace.id) { mutableStateOf(workspace.autoPostEnabled) }
+    var bgAutomation by remember(workspace.id) { mutableStateOf(workspace.backgroundAutomationEnabled) }
     var dailyCap by remember(workspace.id) { mutableStateOf(workspace.dailyMessageCap.toString()) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -215,6 +216,10 @@ private fun WorkspaceEditor(
                 Checkbox(checked = autoPost, onCheckedChange = { autoPost = it })
                 Text("Auto-post (when approval off)")
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = bgAutomation, onCheckedChange = { bgAutomation = it })
+                Text("Background automation enabled (runs even when not active)")
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     onSave(
@@ -235,6 +240,7 @@ private fun WorkspaceEditor(
                             competitorNotes = competitorNotes.trim(),
                             approvalBeforeSendEnabled = approval,
                             autoPostEnabled = autoPost,
+                            backgroundAutomationEnabled = bgAutomation,
                             dailyMessageCap = dailyCap.toIntOrNull() ?: 30
                         )
                     )

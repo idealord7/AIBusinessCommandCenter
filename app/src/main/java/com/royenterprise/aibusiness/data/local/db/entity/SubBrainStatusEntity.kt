@@ -1,12 +1,11 @@
 package com.royenterprise.aibusiness.data.local.db.entity
 
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 
-@Entity(tableName = "sub_brain_status")
+@Entity(tableName = "sub_brain_status", primaryKeys = ["workspaceId", "subBrainName"])
 data class SubBrainStatusEntity(
-    @PrimaryKey val subBrainName: String,
-    val workspaceId: Long? = null,
+    val workspaceId: Long = 0L,
+    val subBrainName: String,
     val lastAction: String = "",
     val lastRunAt: Long = 0L,
     val status: String = "IDLE", // IDLE, RUNNING, OK, ERROR

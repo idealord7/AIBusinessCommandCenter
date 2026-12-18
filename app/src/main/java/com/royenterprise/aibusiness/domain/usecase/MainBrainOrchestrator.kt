@@ -133,13 +133,13 @@ class MainBrainOrchestrator @Inject constructor(
     }
 
     private suspend fun markRunning(workspaceId: Long, name: String, action: String) {
-        mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(subBrainName = name, workspaceId = workspaceId, lastAction = action, lastRunAt = System.currentTimeMillis(), status = "RUNNING", healthNote = "Executing"))
+        mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(workspaceId = workspaceId, subBrainName = name, lastAction = action, lastRunAt = System.currentTimeMillis(), status = "RUNNING", healthNote = "Executing"))
     }
     private suspend fun markOk(workspaceId: Long, name: String, action: String) {
-        mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(subBrainName = name, workspaceId = workspaceId, lastAction = action, lastRunAt = System.currentTimeMillis(), status = "OK", healthNote = "Healthy"))
+        mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(workspaceId = workspaceId, subBrainName = name, lastAction = action, lastRunAt = System.currentTimeMillis(), status = "OK", healthNote = "Healthy"))
     }
     private suspend fun markError(workspaceId: Long, name: String, action: String) {
-        mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(subBrainName = name, workspaceId = workspaceId, lastAction = action, lastRunAt = System.currentTimeMillis(), status = "ERROR", lastError = action, healthNote = "Needs attention"))
+        mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(workspaceId = workspaceId, subBrainName = name, lastAction = action, lastRunAt = System.currentTimeMillis(), status = "ERROR", lastError = action, healthNote = "Needs attention"))
     }
 
     private fun isDueIntent(t: String) = listOf("due", "dues", "বকেয়া", "বকেয়া", "reminder", "রিমাইন্ডার", "payment", "পেমেন্ট", "ledger").any { t.contains(it) }

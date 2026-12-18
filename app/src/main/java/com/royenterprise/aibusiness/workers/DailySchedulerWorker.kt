@@ -18,11 +18,13 @@ import com.royenterprise.aibusiness.MainActivity
 import com.royenterprise.aibusiness.R
 import com.royenterprise.aibusiness.data.local.db.dao.AuditLogDao
 import com.royenterprise.aibusiness.data.local.db.dao.DueCustomerDao
+import com.royenterprise.aibusiness.data.local.db.dao.MainBrainDao
 import com.royenterprise.aibusiness.data.local.db.dao.ProductItemDao
 import com.royenterprise.aibusiness.data.local.db.dao.ScheduledPostDao
 import com.royenterprise.aibusiness.data.local.db.dao.WorkspaceDao
 import com.royenterprise.aibusiness.data.local.db.entity.AuditLogEntity
 import com.royenterprise.aibusiness.data.local.db.entity.ScheduledPostEntity
+import com.royenterprise.aibusiness.data.local.db.entity.SubBrainStatusEntity
 import com.royenterprise.aibusiness.data.local.db.entity.WorkspaceEntity
 import com.royenterprise.aibusiness.security.AiProviderRouter
 import dagger.assisted.Assisted
@@ -31,15 +33,10 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.max
 
 /**
- * Daily autonomous scheduler:
- * 1. Picks products from catalog for the active workspace.
- * 2. Uses AI router to research/generate caption + promo prompt.
- * 3. Creates scheduled post queue entries (auto-post or approval-first).
- * 4. Builds a morning briefing notification (dues, calendar/posts summary).
- * 5. Re-schedules itself for the next configured run time.
+ * Runs for ALL workspaces where background automation is enabled.
+ * Each workspace is processed independently using its own config/rules.
  */
 @HiltWorker
 class DailySchedulerWorker @AssistedInject constructor(
@@ -50,76 +47,103 @@ class DailySchedulerWorker @AssistedInject constructor(
     private val productItemDao: ProductItemDao,
     private val scheduledPostDao: ScheduledPostDao,
     private val auditLogDao: AuditLogDao,
+    private val mainBrainDao: MainBrainDao,
     private val aiProviderRouter: AiProviderRouter,
     private val qualityController: com.royenterprise.aibusiness.domain.usecase.QualityController
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
         ensureChannels()
-
-        val workspace = workspaceDao.getActive() ?: run {
-            postNotification(
-                id = NOTIF_ID_BRIEFING,
-                title = "AI Business Command Center",
-                text = "No active workspace. Open the app to set up Roy Enterprise or your personal profile.",
-                channelId = CHANNEL_SCHEDULER
-            )
+        val workspaces = workspaceDao.getAllOnce().filter { it.backgroundAutomationEnabled }
+        if (workspaces.isEmpty()) {
+            postNotification(NOTIF_ID_BRIEFING, "AI Business Command Center", "No workspaces with background automation enabled.", CHANNEL_SCHEDULER)
             return Result.success()
         }
 
-        return runCatching {
-            val briefing = buildMorningBriefing(workspace)
-            val generated = generateDailyContent(workspace)
-
-            val text = buildString {
-                append("Dues: ${briefing.outstandingCount} (৳${briefing.outstandingTotal})")
-                append(" • Ready posts: ${briefing.pendingPosts}")
-                append(" • New drafts: $generated")
+        var successCount = 0
+        val summaries = mutableListOf<String>()
+        for (workspace in workspaces) {
+            val result = runCatching { processWorkspace(workspace) }
+            if (result.isSuccess) {
+                successCount++
+                summaries += "${workspace.name}: ${result.getOrNull().orEmpty()}"
+            } else {
+                val err = result.exceptionOrNull()?.message ?: "Unknown error"
+                summaries += "${workspace.name}: ERROR - $err"
+                markWorkspaceRun(workspace, "ERROR", err)
+                markSubBrain(workspace.id, "Social & Growth Sub-Brain", "Background run failed", "ERROR", err)
+                auditLogDao.insert(AuditLogEntity(workspaceId = workspace.id, type = "DAILY_SCHEDULER", message = "Background run failed: $err", status = "ERROR"))
             }
-
-            postNotification(
-                id = NOTIF_ID_BRIEFING,
-                title = "Morning Briefing — ${workspace.name}",
-                text = text,
-                channelId = CHANNEL_SCHEDULER,
-                longText = briefing.longText + "\n\nAuto-created draft posts: $generated"
-            )
-
-            auditLogDao.insert(
-                AuditLogEntity(
-                    workspaceId = workspace.id,
-                    type = "DAILY_SCHEDULER",
-                    message = "Daily scheduler completed. Outstanding=${briefing.outstandingCount}, drafts=$generated",
-                    status = "SUCCESS"
-                )
-            )
-
-            // Schedule next run at configured time.
-            WorkerScheduler.scheduleDailyBriefing(appContext, workspace.dailyReminderHour, workspace.dailyReminderMinute)
-            Result.success()
-        }.getOrElse { e ->
-            auditLogDao.insert(
-                AuditLogEntity(
-                    workspaceId = workspace.id,
-                    type = "DAILY_SCHEDULER",
-                    message = "Daily scheduler failed: ${e.message}",
-                    status = "ERROR"
-                )
-            )
-            postNotification(
-                id = NOTIF_ID_BRIEFING,
-                title = "Daily Scheduler Error",
-                text = e.message ?: "Unknown error while running daily automation.",
-                channelId = CHANNEL_SCHEDULER
-            )
-            Result.retry()
         }
+
+        postNotification(
+            id = NOTIF_ID_BRIEFING,
+            title = "Background Automation Complete",
+            text = "Processed $successCount/${workspaces.size} workspace(s).",
+            channelId = CHANNEL_SCHEDULER,
+            longText = summaries.joinToString("\n")
+        )
+
+        // Re-schedule next global run (uses earliest next slot from active or defaults).
+        val active = workspaceDao.getActive() ?: workspaces.first()
+        WorkerScheduler.scheduleDailyBriefing(appContext, active.dailyReminderHour, active.dailyReminderMinute)
+        return Result.success()
+    }
+
+    private suspend fun processWorkspace(workspace: WorkspaceEntity): String {
+        markWorkspaceRun(workspace, "RUNNING", "Background automation running...")
+        markSubBrain(workspace.id, "CRM & Due Reminder Sub-Brain", "Checking dues", "RUNNING")
+        markSubBrain(workspace.id, "Social & Growth Sub-Brain", "Generating drafts", "RUNNING")
+        markSubBrain(workspace.id, "Quality & Safety Guard Sub-Brain", "Applying quality/safety checks", "RUNNING")
+
+        val briefing = buildMorningBriefing(workspace)
+        val generated = generateDailyContent(workspace)
+
+        markSubBrain(workspace.id, "CRM & Due Reminder Sub-Brain", "Due check complete (${briefing.outstandingCount} outstanding)", "OK")
+        markSubBrain(workspace.id, "Social & Growth Sub-Brain", "Draft generation complete ($generated drafts)", "OK")
+        markSubBrain(workspace.id, "Quality & Safety Guard Sub-Brain", "Quality gate applied for generated drafts", "OK")
+
+        val summary = "Dues ${briefing.outstandingCount} (৳${briefing.outstandingTotal}), drafts $generated"
+        markWorkspaceRun(workspace, "OK", summary)
+        auditLogDao.insert(
+            AuditLogEntity(
+                workspaceId = workspace.id,
+                type = "DAILY_SCHEDULER",
+                message = "Background automation completed. $summary",
+                status = "SUCCESS"
+            )
+        )
+        return summary
+    }
+
+    private suspend fun markWorkspaceRun(workspace: WorkspaceEntity, status: String, summary: String) {
+        workspaceDao.update(
+            workspace.copy(
+                lastBackgroundRunAt = System.currentTimeMillis(),
+                lastBackgroundStatus = status,
+                lastBackgroundSummary = summary.take(300),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    private suspend fun markSubBrain(workspaceId: Long, name: String, action: String, status: String, error: String = "") {
+        mainBrainDao.upsertSubBrainStatus(
+            SubBrainStatusEntity(
+                workspaceId = workspaceId,
+                subBrainName = name,
+                lastAction = action,
+                lastRunAt = System.currentTimeMillis(),
+                status = status,
+                lastError = error,
+                healthNote = if (status == "ERROR") "Needs attention" else if (status == "RUNNING") "Executing" else "Healthy"
+            )
+        )
     }
 
     private data class MorningBriefing(
         val outstandingCount: Int,
         val outstandingTotal: String,
-        val pendingPosts: Int,
         val longText: String
     )
 
@@ -127,12 +151,6 @@ class DailySchedulerWorker @AssistedInject constructor(
         val dues = dueCustomerDao.getByWorkspace(workspace.id).filter { it.status != "PAID" }
         val outstandingTotal = dues.sumOf { it.remainingAmount.takeIf { v -> v > 0 } ?: (it.dueAmount - it.paidAmount).coerceAtLeast(0.0) }
         val topDues = dues.sortedByDescending { it.remainingAmount }.take(3)
-        // Non-reactive count for worker: compute from pending posts query by reading all workspace posts via DAO is not exposed;
-        // we use a lightweight DB call pattern. For now we count drafts/pending by checking due auto posts as a proxy.
-        val pendingQueueCount = runCatching {
-            scheduledPostDao.getDueAutoPosts(System.currentTimeMillis() + 365L * 24 * 60 * 60 * 1000).count { it.workspaceId == workspace.id }
-        }.getOrDefault(0)
-
         val dueLines = if (topDues.isEmpty()) "No outstanding dues." else topDues.joinToString("\n") {
             "- ${it.customerName}: ৳${formatAmount(it.remainingAmount)} (${it.status})"
         }
@@ -147,12 +165,7 @@ class DailySchedulerWorker @AssistedInject constructor(
             appendLine("- Product content drafts generated (approval mode: ${if (workspace.approvalBeforeSendEnabled) "ON" else "OFF"})")
             appendLine("- Check Calendar for follow-ups and scheduled posts")
         }
-        return MorningBriefing(
-            outstandingCount = dues.size,
-            outstandingTotal = formatAmount(outstandingTotal),
-            pendingPosts = pendingQueueCount,
-            longText = longText
-        )
+        return MorningBriefing(dues.size, formatAmount(outstandingTotal), longText)
     }
 
     private suspend fun generateDailyContent(workspace: WorkspaceEntity): Int {
@@ -184,7 +197,6 @@ class DailySchedulerWorker @AssistedInject constructor(
                 taskType = AiProviderRouter.TaskType.CAPTION_WRITING,
                 systemPrompt = "You are an expert Bengali/English social media marketer for small local businesses. Output plain text."
             )
-
             val content = when (ai) {
                 is AiProviderRouter.AiResult.Success -> ai.data
                 is AiProviderRouter.AiResult.Error -> fallbackCaption(product.productName, workspace.name)
@@ -206,7 +218,7 @@ class DailySchedulerWorker @AssistedInject constructor(
                 qualityStatus = "NOT_CHECKED",
                 approvalRequired = workspace.approvalBeforeSendEnabled,
                 autoPost = workspace.autoPostEnabled,
-                analyticsNotes = "Auto-drafted by DailySchedulerWorker"
+                analyticsNotes = "Auto-drafted by DailySchedulerWorker for ${workspace.name}"
             )
             val quality = qualityController.checkPost(basePost, workspace)
             val finalStatus = when {
@@ -220,23 +232,22 @@ class DailySchedulerWorker @AssistedInject constructor(
                 "PENDING_APPROVAL" -> "QUALITY_CHECKED"
                 else -> "DRAFT_ASSET_READY"
             }
-            val post = basePost.copy(
-                status = finalStatus,
-                pipelineStage = finalStage,
-                qualityStatus = quality.status,
-                qualityReport = quality.report,
-                caption = quality.normalizedCaption.ifBlank { content }
+            scheduledPostDao.upsert(
+                basePost.copy(
+                    status = finalStatus,
+                    pipelineStage = finalStage,
+                    qualityStatus = quality.status,
+                    qualityReport = quality.report,
+                    caption = quality.normalizedCaption.ifBlank { content }
+                )
             )
-            scheduledPostDao.upsert(post)
             created++
         }
         return created
     }
 
     private fun fallbackCaption(productName: String, businessName: String): String {
-        return "$productName এখন $businessName-এ পাওয়া যাচ্ছে। আজই অর্ডার করুন!\n\n$productName is now available at $businessName. Order today! #${
-            productName.replace(" ", "")
-        } #${businessName.replace(" ", "")} #LocalBusiness #Offer"
+        return "$productName এখন $businessName-এ পাওয়া যাচ্ছে। আজই অর্ডার করুন!\n\n$productName is now available at $businessName. Order today! #${productName.replace(" ", "")} #${businessName.replace(" ", "")} #LocalBusiness #Offer"
     }
 
     private fun nextSlotMillis(hour: Int, minute: Int): Long {
@@ -253,26 +264,16 @@ class DailySchedulerWorker @AssistedInject constructor(
     private fun ensureChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_SCHEDULER, "Daily Scheduler", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Daily briefing and automation updates"
-                }
-            )
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_REMINDERS, "Due Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Customer due reminders and follow-ups"
-                }
-            )
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_SCHEDULER, "Daily Scheduler", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Daily briefing and automation updates"
+            })
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_REMINDERS, "Due Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Customer due reminders and follow-ups"
+            })
         }
     }
 
-    private fun postNotification(
-        id: Int,
-        title: String,
-        text: String,
-        channelId: String,
-        longText: String? = null
-    ) {
+    private fun postNotification(id: Int, title: String, text: String, channelId: String, longText: String? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             if (!granted) return
@@ -280,12 +281,7 @@ class DailySchedulerWorker @AssistedInject constructor(
         val intent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val pendingIntent = PendingIntent.getActivity(
-            appContext,
-            0,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pendingIntent = PendingIntent.getActivity(appContext, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
@@ -294,7 +290,6 @@ class DailySchedulerWorker @AssistedInject constructor(
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-
         NotificationManagerCompat.from(appContext).notify(id, builder.build())
     }
 

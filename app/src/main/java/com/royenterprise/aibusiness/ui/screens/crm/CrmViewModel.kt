@@ -48,15 +48,13 @@ class CrmViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             workspaceRepository.observeActive().collectLatest { ws ->
-                _state.update { it.copy(workspace = ws) }
-                if (ws != null) observeDues(ws.id)
+                _state.update { it.copy(workspace = ws, selectedCustomer = null, draftMessage = "", duplicateMatches = emptyList(), showDuplicateDialog = false) }
             }
         }
-    }
-
-    private fun observeDues(workspaceId: Long) {
         viewModelScope.launch {
-            dueCustomerDao.observeByWorkspace(workspaceId).collect { list ->
+            workspaceRepository.observeActive().map { it?.id ?: -1L }.distinctUntilChanged().flatMapLatest { id ->
+                if (id <= 0L) flowOf(emptyList()) else dueCustomerDao.observeByWorkspace(id)
+            }.collect { list ->
                 _state.update { it.copy(dues = list) }
             }
         }

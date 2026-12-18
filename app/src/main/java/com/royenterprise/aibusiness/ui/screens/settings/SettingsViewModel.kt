@@ -51,7 +51,9 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            auditLogDao.observeRecent(null, 100).collect { logs ->
+            workspaceRepository.observeActive().map { it?.id ?: -1L }.distinctUntilChanged().flatMapLatest { id ->
+                if (id <= 0L) flowOf(emptyList()) else auditLogDao.observeRecent(id, 100)
+            }.collect { logs ->
                 _state.update { it.copy(logs = logs) }
             }
         }

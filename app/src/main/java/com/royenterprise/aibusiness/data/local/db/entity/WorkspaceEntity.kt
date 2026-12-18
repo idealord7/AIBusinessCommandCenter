@@ -42,6 +42,10 @@ data class WorkspaceEntity(
     val dailyMessageCap: Int = 30,
     val minDelaySeconds: Int = 20,
     val maxDelaySeconds: Int = 90,
+    val backgroundAutomationEnabled: Boolean = true,
+    val lastBackgroundRunAt: Long = 0L,
+    val lastBackgroundStatus: String = "IDLE", // IDLE, RUNNING, OK, ERROR
+    val lastBackgroundSummary: String = "",
     val isActive: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

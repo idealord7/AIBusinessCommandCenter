@@ -50,15 +50,13 @@ class StudioViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             workspaceRepository.observeActive().collectLatest { ws ->
-                _state.update { it.copy(workspace = ws) }
-                if (ws != null) observeProducts(ws.id)
+                _state.update { it.copy(workspace = ws, selectedProduct = null, generatedCaption = "", generatedImagePath = "", generatedVoicePath = "") }
             }
         }
-    }
-
-    private fun observeProducts(workspaceId: Long) {
         viewModelScope.launch {
-            productItemDao.observeByWorkspace(workspaceId).collect { products ->
+            workspaceRepository.observeActive().map { it?.id ?: -1L }.distinctUntilChanged().flatMapLatest { id ->
+                if (id <= 0L) flowOf(emptyList()) else productItemDao.observeByWorkspace(id)
+            }.collect { products ->
                 _state.update { it.copy(products = products) }
             }
         }

@@ -40,7 +40,7 @@ fun DashboardScreen(
 
         item {
             WorkspaceSwitcher(
-                workspaces = state.workspaces.map { it.id to it.name },
+                workspaces = state.workspaces,
                 activeId = state.activeWorkspace?.id,
                 onSelect = viewModel::switchWorkspace
             )
@@ -189,27 +189,48 @@ fun DashboardScreen(
 
 @Composable
 private fun WorkspaceSwitcher(
-    workspaces: List<Pair<Long, String>>,
+    workspaces: List<com.royenterprise.aibusiness.data.local.db.entity.WorkspaceEntity>,
     activeId: Long?,
     onSelect: (Long) -> Unit
 ) {
     if (workspaces.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }
-    val activeName = workspaces.firstOrNull { it.first == activeId }?.second ?: "Select workspace"
-    Box {
-        OutlinedButton(onClick = { expanded = true }) {
-            Text("Workspace: $activeName")
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            workspaces.forEach { (id, name) ->
-                DropdownMenuItem(
-                    text = { Text(name) },
-                    onClick = {
-                        expanded = false
-                        onSelect(id)
-                    }
-                )
+    val activeName = workspaces.firstOrNull { it.id == activeId }?.name ?: "Select workspace"
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box {
+            OutlinedButton(onClick = { expanded = true }) {
+                Text("Workspace: $activeName")
             }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                workspaces.forEach { ws ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(ws.name)
+                                Text(
+                                    "${if (ws.id == activeId) "Active now" else "Background"} • ${ws.lastBackgroundStatus}" +
+                                        (if (ws.lastBackgroundRunAt > 0) " • ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(ws.lastBackgroundRunAt))}" else ""),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(ws.id)
+                        }
+                    )
+                }
+            }
+        }
+        workspaces.forEach { ws ->
+            val isActive = ws.id == activeId
+            Text(
+                text = "${ws.name}: ${if (isActive) "Active (foreground)" else "Background"} • ${ws.lastBackgroundStatus}" +
+                    (if (ws.lastBackgroundRunAt > 0) " • last ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(ws.lastBackgroundRunAt))}" else " • never run") +
+                    (if (ws.lastBackgroundSummary.isNotBlank()) " • ${ws.lastBackgroundSummary.take(60)}" else ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
