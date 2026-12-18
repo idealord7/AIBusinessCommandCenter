@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import android.webkit.WebView
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
@@ -23,6 +24,12 @@ class AIBusinessApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // Best-effort process-level WebView data isolation for last active workspace.
+        runCatching {
+            val prefs = getSharedPreferences("workspace_session", MODE_PRIVATE)
+            val wsId = prefs.getLong("active_workspace_id", 1L).coerceAtLeast(1L)
+            WebView.setDataDirectorySuffix("ws_$wsId")
+        }
         createNotificationChannels()
     }
 

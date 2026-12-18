@@ -139,6 +139,7 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun switchWorkspace(id: Long) {
+        context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).edit().putLong("active_workspace_id", id).apply()
         viewModelScope.launch { workspaceRepository.setActive(id) }
     }
 

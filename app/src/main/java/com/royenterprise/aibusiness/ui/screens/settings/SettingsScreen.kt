@@ -20,7 +20,7 @@ import com.royenterprise.aibusiness.security.ApiKeyVault
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel(), onBack: (() -> Unit)? = null) {
     val state by viewModel.state.collectAsState()
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
 
@@ -29,8 +29,13 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("API vault, workspaces, sheets, safety controls, and logs.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Settings / Vault", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("API vault, workspaces, sheets, brain rules, safety controls, and logs.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (onBack != null) TextButton(onClick = onBack) { Text("Close") }
+            }
         }
 
         if (state.message.isNotBlank()) {

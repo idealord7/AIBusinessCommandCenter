@@ -96,9 +96,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setActiveWorkspace(id: Long) {
+        context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).edit().putLong("active_workspace_id", id).apply()
         viewModelScope.launch {
             workspaceRepository.setActive(id)
-            _state.update { it.copy(message = "Active workspace switched.") }
+            _state.update { it.copy(message = "Active workspace switched. Full WebView storage isolation applies on next app launch.") }
         }
     }
 
