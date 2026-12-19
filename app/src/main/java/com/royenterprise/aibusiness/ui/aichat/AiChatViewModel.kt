@@ -208,17 +208,26 @@ class AiChatViewModel @Inject constructor(
         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
         return buildString {
             appendLine("Workspace: ${ws.name} (id=${ws.id})")
-            appendLine("Brain prompt: ${ws.brainPrompt.take(300)}")
-            appendLine("Memory/rules: ${ws.memoryNotes.take(300)}")
+            appendLine("Brain prompt: ${ws.brainPromptBlock().take(300)}")
+            val memorySummary = listOf(ws.brandIdentity, ws.writingStyleRules, ws.targetAudience, ws.allowedTopics, ws.forbiddenTopics, ws.keyProductsAndOffers)
+                .filter { it.isNotBlank() }.joinToString(" | ").take(300)
+            appendLine("Memory/rules: ${memorySummary.ifBlank { "(none)" }}")
             appendLine("Current browser: ${_state.value.currentBrowserTitle} | ${_state.value.currentBrowserUrl}")
             appendLine("Connected GitHub: ${_state.value.connectedGithubRepo.ifBlank { "(none)" }}")
             appendLine("Counts: dues=$dueCount pendingQueue=$pending products=$products attachments=${atts.size}")
             appendLine("Sub-brains:")
-            if (subBrains.isEmpty()) appendLine("- none") else subBrains.forEach { appendLine("- ${it.subBrainName}: ${it.status} (${it.detail})") }
+            if (subBrains.isEmpty()) appendLine("- none") else subBrains.forEach { sb ->
+                val detail = sb.lastAction.ifBlank { sb.healthNote }.ifBlank { sb.lastError }
+                appendLine("- ${sb.subBrainName}: ${sb.status} (${detail})")
+            }
             appendLine("Recent main-brain events:")
-            if (recentEvents.isEmpty()) appendLine("- none") else recentEvents.forEach { appendLine("- ${fmt.format(Date(it.createdAt))} [${it.status}] ${it.title}: ${it.detail.take(120)}") }
+            if (recentEvents.isEmpty()) appendLine("- none") else recentEvents.forEach { ev ->
+                appendLine("- ${fmt.format(Date(ev.createdAt))} [${ev.status}] ${ev.decisionSummary}: ${ev.resultSummary.take(120)}")
+            }
             appendLine("Recent audit:")
-            if (recentAudit.isEmpty()) appendLine("- none") else recentAudit.forEach { appendLine("- ${fmt.format(Date(it.createdAt))} [${it.type}/${it.status}] ${it.message.take(120)}") }
+            if (recentAudit.isEmpty()) appendLine("- none") else recentAudit.forEach { log ->
+                appendLine("- ${fmt.format(Date(log.createdAt))} [${log.type}/${log.status}] ${log.message.take(120)}")
+            }
         }
     }
 
