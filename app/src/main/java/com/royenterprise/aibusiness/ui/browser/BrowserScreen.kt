@@ -37,7 +37,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BrowserScreen(viewModel: BrowserViewModel = hiltViewModel(), onOpenSettings: () -> Unit = {}) {
+fun BrowserScreen(
+    viewModel: BrowserViewModel = hiltViewModel(),
+    onOpenSettings: () -> Unit = {},
+    onOpenAiChat: (url: String, title: String) -> Unit = { _, _ -> }
+) {
     val state by viewModel.state.collectAsState()
     val webViews = remember { mutableMapOf<String, WebView>() }
     var pageContext by remember { mutableStateOf("") }
@@ -107,7 +111,9 @@ fun BrowserScreen(viewModel: BrowserViewModel = hiltViewModel(), onOpenSettings:
                         )
                         IconButton(onClick = { viewModel.toggleTabsMenu(true) }) { Icon(Icons.Default.Language, contentDescription = "Social tabs") }
                         IconButton(onClick = { viewModel.toggleTerminal(true) }) { Icon(Icons.Default.Terminal, contentDescription = "Terminal") }
-                        IconButton(onClick = { viewModel.toggleBrainSheet(!state.showBrainSheet) }) { Icon(Icons.Default.SmartToy, contentDescription = "Main Brain") }
+                        FilledTonalButton(onClick = { onOpenAiChat(state.currentUrl, state.pageTitle) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(34.dp)) {
+                            Text("AI")
+                        }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -29,4 +29,5 @@ object DatabaseModule {
     @Provides fun provideAuditLogDao(db: AppDatabase): AuditLogDao = db.auditLogDao()
     @Provides fun provideConnectedAccountDao(db: AppDatabase): ConnectedAccountDao = db.connectedAccountDao()
     @Provides fun provideMainBrainDao(db: AppDatabase): MainBrainDao = db.mainBrainDao()
+    @Provides fun provideAiChatDao(db: AppDatabase): AiChatDao = db.aiChatDao()
 }
