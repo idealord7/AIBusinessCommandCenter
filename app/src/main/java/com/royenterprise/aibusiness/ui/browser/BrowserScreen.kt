@@ -40,7 +40,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 fun BrowserScreen(
     viewModel: BrowserViewModel = hiltViewModel(),
     onOpenSettings: () -> Unit = {},
-    onOpenAiChat: (url: String, title: String) -> Unit = { _, _ -> }
+    onOpenAiChat: (url: String, title: String, pageContext: String) -> Unit = { _, _, _ -> }
 ) {
     val state by viewModel.state.collectAsState()
     val webViews = remember { mutableMapOf<String, WebView>() }
@@ -111,7 +111,9 @@ fun BrowserScreen(
                         )
                         IconButton(onClick = { viewModel.toggleTabsMenu(true) }) { Icon(Icons.Default.Language, contentDescription = "Social tabs") }
                         IconButton(onClick = { viewModel.toggleTerminal(true) }) { Icon(Icons.Default.Terminal, contentDescription = "Terminal") }
-                        FilledTonalButton(onClick = { onOpenAiChat(state.currentUrl, state.pageTitle) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(34.dp)) {
+                        FilledTonalButton(onClick = { onOpenAiChat(state.currentUrl, state.pageTitle, pageContext) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(34.dp)) {
+                            Icon(Icons.Default.SmartToy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text("AI")
                         }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
@@ -146,6 +148,14 @@ fun BrowserScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            AgentControlBar(
+                state = state,
+                onStartPublish = { viewModel.startPublishAssistPlan() },
+                onStartEngage = { viewModel.startEngageSeoPlan(); viewModel.toggleEngageSeoMode(true) },
+                onStop = { viewModel.stopAgent() },
+                onTakeControl = { viewModel.pauseAgentForManualControl() },
+                onResume = { viewModel.resumeAgent() }
+            )
             if (state.pageProgress in 1..99) {
                 LinearProgressIndicator(progress = { state.pageProgress / 100f }, modifier = Modifier.fillMaxWidth())
             }
@@ -292,6 +302,48 @@ private fun MainBrainPanel(state: BrowserUiState, onInputChange: (String) -> Uni
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(value = state.brainInput, onValueChange = onInputChange, modifier = Modifier.weight(1f), label = { Text("Command Main Brain...") }, maxLines = 2)
                 Button(onClick = onSend, enabled = !state.brainThinking) { Text(if (state.brainThinking) "..." else "Send") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentControlBar(
+    state: BrowserUiState,
+    onStartPublish: () -> Unit,
+    onStartEngage: () -> Unit,
+    onStop: () -> Unit,
+    onTakeControl: () -> Unit,
+    onResume: () -> Unit
+) {
+    Surface(tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val status = when {
+                state.agentRunning && state.agentPaused -> "Paused: ${state.agentStep}"
+                state.agentRunning -> "Working: ${state.agentStep}"
+                state.engageSeoMode -> "Idle • Engage & SEO ready"
+                else -> "Idle"
+            }
+            Column(Modifier.weight(1f)) {
+                Text(status, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                if (state.agentPlanName.isNotBlank()) {
+                    Text(state.agentPlanName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+            if (!state.agentRunning) {
+                TextButton(onClick = onStartPublish, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Publish", style = MaterialTheme.typography.labelSmall) }
+                TextButton(onClick = onStartEngage, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Engage", style = MaterialTheme.typography.labelSmall) }
+            } else {
+                if (state.agentPaused) {
+                    FilledTonalButton(onClick = onResume, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) { Text("Resume AI", style = MaterialTheme.typography.labelSmall) }
+                } else {
+                    OutlinedButton(onClick = onTakeControl, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) { Text("Take control", style = MaterialTheme.typography.labelSmall) }
+                }
+                TextButton(onClick = onStop, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Stop", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
             }
         }
     }

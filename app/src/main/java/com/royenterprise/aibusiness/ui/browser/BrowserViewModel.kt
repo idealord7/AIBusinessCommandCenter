@@ -21,6 +21,8 @@ import com.royenterprise.aibusiness.security.AiProviderRouter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,6 +37,8 @@ data class BrowserTab(val id: String, val label: String, val homeUrl: String)
 data class BrowserChatMessage(val role: String, val text: String)
 
 data class TerminalLine(val text: String, val type: String = "out") // in/out/error
+
+data class AgentPlanStep(val title: String, val detail: String = "", val status: String = "PENDING")
 
 data class BrowserUiState(
     val workspaces: List<WorkspaceEntity> = emptyList(),
@@ -66,7 +70,13 @@ data class BrowserUiState(
     val terminalRequestWaReload: Boolean = false,
     val pendingOpenUrl: String? = null,
     val detectedGithubRepo: String = "",
-    val connectedGithubRepo: String = ""
+    val connectedGithubRepo: String = "",
+    val agentRunning: Boolean = false,
+    val agentPaused: Boolean = false,
+    val agentStep: String = "Idle",
+    val agentPlanName: String = "",
+    val agentSteps: List<AgentPlanStep> = emptyList(),
+    val engageSeoMode: Boolean = false
 )
 
 fun defaultTabs() = listOf(
@@ -256,7 +266,7 @@ class BrowserViewModel @Inject constructor(
             val ws = _state.value.activeWorkspace
             val out = try {
                 when {
-                    cmd.equals("help", true) -> "Commands: help | brain <prompt> | github connect <owner/repo|url> | github status | open <url or search> | sync sheets | sync catalog | status | logs [n] | wa status | wa reload | js <code> | bridge <url> | bridge exec <cmd>"
+                    cmd.equals("help", true) -> "Commands: help | brain <prompt> | github connect <owner/repo|url> | github status | open <url or search> | sync sheets | sync catalog | status | logs [n] | wa status | wa reload | js <code> | agent publish | agent engage | agent pause | agent resume | agent stop | bridge <url> | bridge exec <cmd>"
                     cmd.startsWith("brain ", true) -> {
                         val prompt = cmd.removePrefix("brain ").trim()
                         val r = mainBrainOrchestrator.handleCommand(prompt)
@@ -293,6 +303,11 @@ class BrowserViewModel @Inject constructor(
                     cmd.equals("sync catalog", true) -> syncCatalog(ws)
                     cmd.equals("wa status", true) -> "WhatsApp tab is browser-managed. Open WhatsApp tab and use wa reload if needed. Bridge=${_state.value.bridgeUrl.ifBlank { "(not set)" }}"
                     cmd.equals("wa reload", true) -> { _state.update { it.copy(terminalRequestWaReload = true) }; "Requested WhatsApp/browser reload." }
+                    cmd.equals("agent publish", true) -> { startPublishAssistPlan(); "Started Publish Assist plan (workspace-scoped)." }
+                    cmd.equals("agent engage", true) -> { toggleEngageSeoMode(true); startEngageSeoPlan(); "Started Engage & SEO mode (approval-safe suggestions)." }
+                    cmd.equals("agent pause", true) -> { pauseAgentForManualControl(); "Agent paused. Manual control is yours." }
+                    cmd.equals("agent resume", true) -> { resumeAgent(); "Agent resumed." }
+                    cmd.equals("agent stop", true) -> { stopAgent(); "Agent stopped." }
                     cmd.startsWith("js ", true) -> {
                         val js = cmd.removePrefix("js ").trim()
                         _state.update { it.copy(terminalPendingJs = js) }
@@ -400,5 +415,183 @@ class BrowserViewModel @Inject constructor(
             .replace(Regex("""(?i)(api[_-]?key|token|authorization|secret)\s*[:=]\s*[^\s,"]+"""), "${'$'}1=[REDACTED]")
             .replace(Regex("""Bearer\s+[A-Za-z0-9._\-]+"""), "Bearer [REDACTED]")
             .replace(Regex("""AIza[0-9A-Za-z\-_]{10,}"""), "[REDACTED_KEY]")
+    }
+
+    // ===== Agent runner (workspace-scoped) =====
+    private var agentJob: Job? = null
+
+    fun toggleEngageSeoMode(enabled: Boolean) {
+        _state.update { it.copy(engageSeoMode = enabled, statusMessage = if (enabled) "Engage & SEO mode enabled" else "Engage & SEO mode disabled") }
+    }
+
+    fun startPublishAssistPlan() = startAgentPlan("Publish Assist")
+    fun startEngageSeoPlan() = startAgentPlan("Engage & SEO")
+
+    fun stopAgent() {
+        agentJob?.cancel()
+        agentJob = null
+        val ws = _state.value.activeWorkspace
+        _state.update { it.copy(agentRunning = false, agentPaused = false, agentStep = "Idle (stopped)", statusMessage = "Agent stopped") }
+        viewModelScope.launch {
+            if (ws != null) {
+                mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Stopped by user", System.currentTimeMillis(), "IDLE", "", "Manual stop"))
+                mainBrainDao.insertEvent(MainBrainEventEntity(workspaceId = ws.id, userCommand = "agent.stop", decisionSummary = "Agent stopped", delegatedSubBrains = "Browser Agent", resultSummary = "Stopped by user", status = "OK"))
+            }
+        }
+    }
+
+    fun pauseAgentForManualControl() {
+        _state.update { it.copy(agentPaused = true, agentStep = "Paused — manual control", statusMessage = "Take control: AI paused") }
+        val ws = _state.value.activeWorkspace ?: return
+        viewModelScope.launch {
+            mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Paused for manual control", System.currentTimeMillis(), "IDLE", "", "User took control"))
+        }
+    }
+
+    fun resumeAgent() {
+        if (!_state.value.agentRunning) return
+        _state.update { it.copy(agentPaused = false, agentStep = "Resuming...", statusMessage = "AI resumed") }
+    }
+
+    fun startAgentPlan(planName: String) {
+        val ws = _state.value.activeWorkspace ?: return
+        if (_state.value.agentRunning) {
+            _state.update { it.copy(statusMessage = "Agent already running. Stop or resume first.") }
+            return
+        }
+        val steps = when (planName) {
+            "Engage & SEO" -> listOf(
+                AgentPlanStep("Check active tab & context"),
+                AgentPlanStep("Scan page for engagement/SEO signals"),
+                AgentPlanStep("Draft reply/SEO suggestions"),
+                AgentPlanStep("Log suggestions (approval-safe)")
+            )
+            else -> listOf(
+                AgentPlanStep("Research / extract page context"),
+                AgentPlanStep("Draft title/description/tags (BYOK LLM)"),
+                AgentPlanStep("Fill fields via safe JS (if possible)"),
+                AgentPlanStep("Manual step: file picker/publish confirmation"),
+                AgentPlanStep("Verify & log result")
+            )
+        }
+        _state.update { it.copy(agentRunning = true, agentPaused = false, agentPlanName = planName, agentSteps = steps, agentStep = "Starting $planName...") }
+        agentJob = viewModelScope.launch {
+            mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Starting $planName", System.currentTimeMillis(), "RUNNING", "", "Workspace ${ws.name}"))
+            try {
+                for ((index, step) in steps.withIndex()) {
+                    waitWhilePausedOrStop()
+                    updateAgentStep(index, "RUNNING", "Working: ${step.title}")
+                    when (planName) {
+                        "Engage & SEO" -> runEngageSeoStep(index, step.title, ws)
+                        else -> runPublishAssistStep(index, step.title, ws)
+                    }
+                    markAgentStep(index, "DONE")
+                }
+                _state.update { it.copy(agentRunning = false, agentPaused = false, agentStep = "Idle — plan complete", statusMessage = "$planName complete") }
+                mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "$planName complete", System.currentTimeMillis(), "OK", "", "Completed"))
+                mainBrainDao.insertEvent(MainBrainEventEntity(workspaceId = ws.id, userCommand = "agent.$planName", decisionSummary = "$planName completed", delegatedSubBrains = "Browser Agent", resultSummary = "Steps=${steps.size}", status = "OK"))
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.update { it.copy(agentRunning = false, agentPaused = false, agentStep = "Error: ${e.message}", statusMessage = "Agent error") }
+                mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Error", System.currentTimeMillis(), "ERROR", e.message ?: "error", "Agent failed"))
+                mainBrainDao.insertEvent(MainBrainEventEntity(workspaceId = ws.id, userCommand = "agent.$planName", decisionSummary = "$planName failed", delegatedSubBrains = "Browser Agent", resultSummary = e.message ?: "error", status = "ERROR"))
+            } finally {
+                agentJob = null
+            }
+        }
+    }
+
+    private suspend fun waitWhilePausedOrStop() {
+        while (_state.value.agentPaused) {
+            delay(400)
+        }
+    }
+
+    private fun updateAgentStep(index: Int, status: String, label: String) {
+        _state.update { s ->
+            val updated = s.agentSteps.toMutableList()
+            if (index in updated.indices) updated[index] = updated[index].copy(status = status)
+            s.copy(agentSteps = updated, agentStep = label)
+        }
+    }
+
+    private fun markAgentStep(index: Int, status: String) {
+        _state.update { s ->
+            val updated = s.agentSteps.toMutableList()
+            if (index in updated.indices) updated[index] = updated[index].copy(status = status)
+            s.copy(agentSteps = updated)
+        }
+    }
+
+    private suspend fun runPublishAssistStep(index: Int, title: String, ws: WorkspaceEntity) {
+        when (index) {
+            0 -> { // Research / extract
+                appendTerminalLine("[Agent] Extracting page context for ${ws.name}...", "out")
+                delay(500)
+                _state.update { it.copy(terminalPendingJs = "(function(){try{return JSON.stringify({title:document.title,url:location.href,text:(document.body?document.body.innerText:'').slice(0,1500)});}catch(e){return JSON.stringify({error:String(e)});}})();") }
+                delay(800)
+            }
+            1 -> { // Draft
+                appendTerminalLine("[Agent] Drafting title/description/tags...", "out")
+                val prompt = "Create a YouTube/social publish draft for workspace ${ws.name}.\nCurrent URL: ${_state.value.currentUrl}\nPage title: ${_state.value.pageTitle}\n${ws.brainPromptBlock()}\nReturn: Title, Description, Tags, and a short SEO note."
+                val draft = when (val r = aiProviderRouter.generateText(prompt, systemPrompt = "You are a social media publishing assistant. Be practical and safe.")) {
+                    is AiProviderRouter.AiResult.Success -> r.data
+                    is AiProviderRouter.AiResult.Error -> "Draft unavailable (LLM not configured/error): ${r.message}\n\nManual draft checklist:\n- Title with main keyword\n- 2-3 line description\n- 8-12 tags\n- CTA"
+                }
+                appendTerminalLine("[Agent Draft]\n${draft.take(1800)}", "out")
+            }
+            2 -> { // Guided fill
+                appendTerminalLine("[Agent] Attempting safe JS fill/scroll (no auto-publish).", "out")
+                val js = """
+                    (function(){
+                      try{
+                        const t = document.querySelector('input[name="title"], textarea[name="title"], #title-textarea, [aria-label*="title" i]');
+                        if(t){ t.focus(); t.style.outline='3px solid #00A3FF'; }
+                        window.scrollBy(0, 400);
+                        return 'highlighted:' + (t ? 'title-field' : 'no-title-field');
+                      }catch(e){return 'js-error:'+e;}
+                    })();
+                """.trimIndent()
+                _state.update { it.copy(terminalPendingJs = js) }
+                delay(700)
+            }
+            3 -> { // Manual step
+                appendTerminalLine("[Agent] Manual step required: select file / confirm publish in browser (browser security blocks automated file-picker/publish click).", "out")
+                _state.update { it.copy(agentPaused = true, agentStep = "Paused — take control for file picker/publish") }
+                mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Waiting for manual publish step", System.currentTimeMillis(), "RUNNING", "", "Take control / confirm publish"))
+                while (_state.value.agentPaused && _state.value.agentRunning) delay(400)
+            }
+            4 -> { // Verify/log
+                appendTerminalLine("[Agent] Verifying: reload/log current URL state.", "out")
+                delay(400)
+                mainBrainDao.insertEvent(MainBrainEventEntity(workspaceId = ws.id, userCommand = "agent.publish_assist", decisionSummary = "Publish assist verification", delegatedSubBrains = "Browser Agent", resultSummary = "URL=${_state.value.currentUrl} title=${_state.value.pageTitle}", status = "OK"))
+            }
+        }
+    }
+
+    private suspend fun runEngageSeoStep(index: Int, title: String, ws: WorkspaceEntity) {
+        when (index) {
+            0 -> { appendTerminalLine("[Engage&SEO] Checking active tab/context for ${ws.name}...", "out"); delay(400) }
+            1 -> {
+                _state.update { it.copy(terminalPendingJs = "(function(){return (document.body?document.body.innerText:'').slice(0,1200);})()") }
+                delay(700)
+            }
+            2 -> {
+                if (!ws.backgroundAutomationEnabled && !_state.value.engageSeoMode) {
+                    appendTerminalLine("[Engage&SEO] Skipped: mode disabled.", "out")
+                    return
+                }
+                val prompt = "Based on this workspace and current page, suggest 3 safe comment replies and 3 SEO improvements. No spam, respect platform rules.\nWorkspace: ${ws.name}\nURL: ${_state.value.currentUrl}\nTitle: ${_state.value.pageTitle}\n${ws.brainPromptBlock()}"
+                val out = when (val r = aiProviderRouter.generateText(prompt, systemPrompt = "You are a cautious social engagement and SEO assistant.")) {
+                    is AiProviderRouter.AiResult.Success -> r.data
+                    is AiProviderRouter.AiResult.Error -> "LLM unavailable (${r.message}). Manual checklist: reply politely, answer question, add CTA, improve title keywords, add tags, pin helpful comment."
+                }
+                appendTerminalLine("[Engage&SEO Suggestions]\n${out.take(1800)}", "out")
+            }
+            3 -> {
+                mainBrainDao.insertEvent(MainBrainEventEntity(workspaceId = ws.id, userCommand = "agent.engage_seo", decisionSummary = "Engage & SEO suggestions generated", delegatedSubBrains = "Browser Agent, Growth", resultSummary = "URL=${_state.value.currentUrl}", status = "OK"))
+                appendTerminalLine("[Engage&SEO] Logged suggestions (approval-safe, no auto-post).", "out")
+            }
+        }
     }
 }
