@@ -235,7 +235,7 @@ class BrowserViewModel @Inject constructor(
     }
 
     private fun detectGithubRepo(url: String): String {
-        val m = Regex("https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)").find(url) ?: return ""
+        val m = Regex("""https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)""").find(url) ?: return ""
         val owner = m.groupValues[1]
         val repo = m.groupValues[2].removeSuffix(".git")
         if (owner.equals("search", true) || owner.equals("settings", true)) return ""
@@ -397,8 +397,8 @@ class BrowserViewModel @Inject constructor(
 
     private fun maskSecrets(text: String): String {
         return text
-            .replace(Regex("(?i)(api[_-]?key|token|authorization|secret)\\s*[:=]\\s*[^\\s,\\\"]+"), "$1=[REDACTED]")
-            .replace(Regex("Bearer\\s+[A-Za-z0-9._\\-]+"), "Bearer [REDACTED]")
-            .replace(Regex("AIza[0-9A-Za-z\\-_]{10,}"), "[REDACTED_KEY]")
+            .replace(Regex("""(?i)(api[_-]?key|token|authorization|secret)\s*[:=]\s*[^\s,"]+"""), "${'$'}1=[REDACTED]")
+            .replace(Regex("""Bearer\s+[A-Za-z0-9._\-]+"""), "Bearer [REDACTED]")
+            .replace(Regex("""AIza[0-9A-Za-z\-_]{10,}"""), "[REDACTED_KEY]")
     }
 }
