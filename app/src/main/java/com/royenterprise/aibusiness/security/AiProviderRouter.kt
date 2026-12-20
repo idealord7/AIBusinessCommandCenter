@@ -74,9 +74,13 @@ class AiProviderRouter @Inject constructor(
         systemPrompt: String? = null,
         temperature: Double = 0.7
     ): AiResult<String> = withContext(Dispatchers.IO) {
-        val providers = preferredTextProviders(taskType)
+        val providers = preferredTextProviders(taskType).toMutableList()
         var lastError: AiResult.Error? = null
-        for (provider in providers) {
+        val attempted = mutableSetOf<ApiKeyVault.Provider>()
+        var i = 0
+        while (i < providers.size) {
+            val provider = providers[i]; i++
+            if (!attempted.add(provider)) continue
             val config = vault.getConfig(provider) ?: continue
             if (!config.enabled || config.apiKey.isBlank()) continue
             val result = runCatching {
@@ -89,12 +93,22 @@ class AiProviderRouter @Inject constructor(
             }
             result.onSuccess { text ->
                 vault.recordUsage(provider, success = true)
-                log(taskType, provider, true, "Text generated (${text.length} chars)")
+                log(taskType, provider, true, "Answered by ${provider.name} (${text.length} chars)")
                 return@withContext AiResult.Success(text, provider)
             }.onFailure { e ->
                 vault.recordUsage(provider, success = false)
-                log(taskType, provider, false, e.message ?: "Unknown error")
-                lastError = AiResult.Error(e.message ?: "Text generation failed", provider, e)
+                val msg = e.message ?: "Unknown error"
+                log(taskType, provider, false, msg)
+                lastError = AiResult.Error(msg, provider, e)
+                val isGeminiRetryable = provider == ApiKeyVault.Provider.GEMINI && (msg.contains(" 404") || msg.contains(" 429") || msg.contains("error 404", true) || msg.contains("error 429", true))
+                if (isGeminiRetryable) {
+                    val fallbacks = listOf(ApiKeyVault.Provider.OPENAI, ApiKeyVault.Provider.OPENAI_COMPATIBLE)
+                        .filter { fb -> fb !in attempted && vault.getConfig(fb)?.let { it.enabled && it.apiKey.isNotBlank() } == true }
+                    if (fallbacks.isNotEmpty()) {
+                        log(taskType, provider, false, "Gemini ${if (msg.contains("429")) "429" else "404"}; retrying with ${fallbacks.joinToString { it.name }}")
+                        providers.addAll(i, fallbacks)
+                    }
+                }
             }
         }
         lastError ?: AiResult.Error("No configured text provider. Add Gemini or OpenAI-compatible key in Settings.")
@@ -106,9 +120,13 @@ class AiProviderRouter @Inject constructor(
         mimeType: String = "image/jpeg",
         systemPrompt: String? = null
     ): AiResult<String> = withContext(Dispatchers.IO) {
-        val providers = listOf(ApiKeyVault.Provider.GEMINI, ApiKeyVault.Provider.OPENAI, ApiKeyVault.Provider.OPENAI_COMPATIBLE)
+        val providers = mutableListOf(ApiKeyVault.Provider.GEMINI, ApiKeyVault.Provider.OPENAI, ApiKeyVault.Provider.OPENAI_COMPATIBLE)
         var lastError: AiResult.Error? = null
-        for (provider in providers) {
+        val attempted = mutableSetOf<ApiKeyVault.Provider>()
+        var i = 0
+        while (i < providers.size) {
+            val provider = providers[i]; i++
+            if (!attempted.add(provider)) continue
             val config = vault.getConfig(provider) ?: continue
             if (!config.enabled || config.apiKey.isBlank()) continue
             val result = runCatching {
@@ -119,12 +137,22 @@ class AiProviderRouter @Inject constructor(
             }
             result.onSuccess { text ->
                 vault.recordUsage(provider, success = true)
-                log(TaskType.VISION_ANALYSIS, provider, true, "Vision analysis completed")
+                log(TaskType.VISION_ANALYSIS, provider, true, "Answered by ${provider.name} (vision)")
                 return@withContext AiResult.Success(text, provider)
             }.onFailure { e ->
                 vault.recordUsage(provider, success = false)
-                log(TaskType.VISION_ANALYSIS, provider, false, e.message ?: "Vision error")
-                lastError = AiResult.Error(e.message ?: "Vision analysis failed", provider, e)
+                val msg = e.message ?: "Vision error"
+                log(TaskType.VISION_ANALYSIS, provider, false, msg)
+                lastError = AiResult.Error(msg, provider, e)
+                val isGeminiRetryable = provider == ApiKeyVault.Provider.GEMINI && (msg.contains(" 404") || msg.contains(" 429") || msg.contains("error 404", true) || msg.contains("error 429", true))
+                if (isGeminiRetryable) {
+                    val fallbacks = listOf(ApiKeyVault.Provider.OPENAI, ApiKeyVault.Provider.OPENAI_COMPATIBLE)
+                        .filter { fb -> fb !in attempted && vault.getConfig(fb)?.let { it.enabled && it.apiKey.isNotBlank() } == true }
+                    if (fallbacks.isNotEmpty()) {
+                        log(TaskType.VISION_ANALYSIS, provider, false, "Gemini ${if (msg.contains("429")) "429" else "404"}; retrying with ${fallbacks.joinToString { it.name }}")
+                        providers.addAll(i, fallbacks)
+                    }
+                }
             }
         }
         lastError ?: AiResult.Error("No configured vision-capable provider. Add Gemini or OpenAI key in Settings.")
@@ -280,7 +308,7 @@ class AiProviderRouter @Inject constructor(
         systemPrompt: String?,
         temperature: Double
     ): String {
-        val model = config.model.ifBlank { "gemini-1.5-flash" }
+        val model = config.model.ifBlank { "gemini-2.5-flash" }
         val base = config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com" }.trimEnd('/')
         val url = "$base/v1beta/models/$model:generateContent?key=${config.apiKey}"
         val body = JSONObject().apply {
@@ -358,7 +386,7 @@ class AiProviderRouter @Inject constructor(
         prompt: String,
         systemPrompt: String?
     ): String {
-        val model = config.model.ifBlank { "gemini-1.5-flash" }
+        val model = config.model.ifBlank { "gemini-2.5-flash" }
         val base = config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com" }.trimEnd('/')
         val url = "$base/v1beta/models/$model:generateContent?key=${config.apiKey}"
         val body = JSONObject().apply {
