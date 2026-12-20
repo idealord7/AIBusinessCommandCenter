@@ -15,9 +15,10 @@ import com.royenterprise.aibusiness.data.local.db.entity.*
         ConnectedAccountEntity::class,
         MainBrainEventEntity::class,
         SubBrainStatusEntity::class,
-        AiChatMessageEntity::class
+        AiChatMessageEntity::class,
+        WorkspaceTabEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,4 +30,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun connectedAccountDao(): ConnectedAccountDao
     abstract fun mainBrainDao(): MainBrainDao
     abstract fun aiChatDao(): AiChatDao
+    abstract fun workspaceTabDao(): WorkspaceTabDao
 }

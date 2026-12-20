@@ -8,18 +8,16 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Terminal
@@ -47,8 +45,8 @@ fun BrowserScreen(
     var pageContext by remember { mutableStateOf("") }
 
     val activeWorkspaceId = state.activeWorkspace?.id ?: -1L
-    val activeTab = state.tabs.firstOrNull { it.id == state.activeTabId } ?: state.tabs.first()
-    val webViewKey = "${activeWorkspaceId}_${activeTab.id}"
+    val activeTab = state.tabs.firstOrNull { it.id == state.activeTabId } ?: state.tabs.firstOrNull()
+    val webViewKey = "${activeWorkspaceId}_${activeTab?.id ?: "none"}"
     val activeWebView = webViews[webViewKey]
 
     // Handle terminal-requested actions
@@ -67,20 +65,13 @@ fun BrowserScreen(
     }
 
     if (state.showTabsMenu) {
-        ModalBottomSheet(onDismissRequest = { viewModel.toggleTabsMenu(false) }) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Social / Tabs", fontWeight = FontWeight.Bold)
-                state.tabs.forEach { tab ->
-                    OutlinedButton(onClick = { viewModel.selectTab(tab.id) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (tab.id == state.activeTabId) "✓ ${tab.label}" else tab.label)
-                    }
-                }
-                OutlinedButton(onClick = { viewModel.toggleTabsMenu(false); viewModel.toggleTerminal(true) }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Add, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("New tab / command")
-                }
-                Spacer(Modifier.height(16.dp))
-            }
-        }
+        TabsSheet(
+            state = state,
+            onDismiss = { viewModel.toggleTabsMenu(false) },
+            onSelect = { viewModel.selectTab(it) },
+            onAdd = { name, url, save -> viewModel.addCustomTab(name, url, save) },
+            onDelete = { viewModel.deleteCustomTab(it) }
+        )
     }
 
     if (state.showTerminal) {
@@ -90,52 +81,29 @@ fun BrowserScreen(
     Scaffold(
         topBar = {
             Surface(tonalElevation = 2.dp) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        WorkspacePill(
-                            workspaces = state.workspaces.map { it.id to it.name },
-                            activeId = state.activeWorkspace?.id,
-                            onSelect = viewModel::switchWorkspace
-                        )
-                        OutlinedTextField(
-                            value = state.urlInput,
-                            onValueChange = viewModel::setUrlInput,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            singleLine = true,
-                            placeholder = { Text("Search or URL", maxLines = 1) },
-                            trailingIcon = {
-                                IconButton(onClick = { viewModel.openUrlOrSearch(state.urlInput) }) {
-                                    Icon(Icons.Default.Search, contentDescription = "Go")
-                                }
-                            }
-                        )
-                        IconButton(onClick = { viewModel.toggleTabsMenu(true) }) { Icon(Icons.Default.Language, contentDescription = "Social tabs") }
-                        IconButton(onClick = { viewModel.toggleTerminal(true) }) { Icon(Icons.Default.Terminal, contentDescription = "Terminal") }
-                        FilledTonalButton(onClick = { onOpenAiChat(state.currentUrl, state.pageTitle, pageContext) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(34.dp)) {
-                            Icon(Icons.Default.SmartToy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("AI")
-                        }
-                        IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    WorkspacePill(
+                        workspaces = state.workspaces.map { it.id to it.name },
+                        activeId = state.activeWorkspace?.id,
+                        onSelect = viewModel::switchWorkspace
+                    )
+                    Text(
+                        text = activeTab?.label ?: "No tab",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1
+                    )
+                    IconButton(onClick = { viewModel.toggleTabsMenu(true) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.Language, contentDescription = "Tabs") }
+                    IconButton(onClick = { viewModel.toggleTerminal(true) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.Terminal, contentDescription = "Terminal") }
+                    FilledTonalButton(onClick = { onOpenAiChat(state.currentUrl, state.pageTitle, pageContext) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(32.dp)) {
+                        Icon(Icons.Default.SmartToy, contentDescription = null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("AI")
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(activeTab.label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                        state.workspaces.take(2).forEach { ws ->
-                            val active = ws.id == state.activeWorkspace?.id
-                            Text("${ws.name.take(10)}:${if (active) "Active" else ws.lastBackgroundStatus}", style = MaterialTheme.typography.labelSmall, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = { activeWebView?.reload() }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Refresh, contentDescription = "Reload", modifier = Modifier.size(18.dp)) }
-                        IconButton(onClick = {
-                            val wv = activeWebView ?: return@IconButton
-                            captureAndAnalyze(wv, state.currentUrl, state.pageTitle, viewModel) { pageContext = it }
-                        }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Visibility, contentDescription = "Analyze", modifier = Modifier.size(18.dp)) }
-                    }
-                    if (state.detectedGithubRepo.isNotBlank() && state.detectedGithubRepo != state.connectedGithubRepo) {
-                        AssistChip(onClick = { viewModel.connectDetectedGithubRepo() }, label = { Text("Connect GitHub to AI: ${state.detectedGithubRepo}") })
-                    } else if (state.connectedGithubRepo.isNotBlank()) {
-                        Text("GitHub connected: ${state.connectedGithubRepo}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    }
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                 }
             }
         },
@@ -148,30 +116,41 @@ fun BrowserScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            AgentControlBar(
-                state = state,
-                onStartPublish = { viewModel.startPublishAssistPlan() },
-                onStartEngage = { viewModel.startEngageSeoPlan(); viewModel.toggleEngageSeoMode(true) },
-                onStop = { viewModel.stopAgent() },
-                onTakeControl = { viewModel.pauseAgentForManualControl() },
-                onResume = { viewModel.resumeAgent() }
-            )
+            if (state.agentRunning || state.agentPaused) {
+                AgentControlBar(
+                    state = state,
+                    onStartPublish = { viewModel.startPublishAssistPlan() },
+                    onStartEngage = { viewModel.startEngageSeoPlan(); viewModel.toggleEngageSeoMode(true) },
+                    onStop = { viewModel.stopAgent() },
+                    onTakeControl = { viewModel.pauseAgentForManualControl() },
+                    onResume = { viewModel.resumeAgent() }
+                )
+            }
             if (state.pageProgress in 1..99) {
                 LinearProgressIndicator(progress = { state.pageProgress / 100f }, modifier = Modifier.fillMaxWidth())
             }
+            if (state.detectedGithubRepo.isNotBlank() && state.detectedGithubRepo != state.connectedGithubRepo) {
+                AssistChip(onClick = { viewModel.connectDetectedGithubRepo() }, label = { Text("Connect GitHub to AI: ${state.detectedGithubRepo}") }, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+            }
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                key(webViewKey) {
-                    BrowserWebView(
-                        webViewKey = webViewKey,
-                        homeUrl = activeTab.homeUrl,
-                        requestedUrl = state.pendingOpenUrl,
-                        webViews = webViews,
-                        onRequestedUrlConsumed = { viewModel.consumePendingOpenUrl() },
-                        onUrlChanged = { viewModel.updateUrl(it) },
-                        onTitleChanged = { viewModel.updateTitle(it) },
-                        onProgressChanged = { viewModel.updateProgress(it) },
-                        onPageContext = { pageContext = it }
-                    )
+                if (activeTab != null) {
+                    key(webViewKey) {
+                        BrowserWebView(
+                            webViewKey = webViewKey,
+                            homeUrl = activeTab.homeUrl,
+                            requestedUrl = state.pendingOpenUrl,
+                            webViews = webViews,
+                            onRequestedUrlConsumed = { viewModel.consumePendingOpenUrl() },
+                            onUrlChanged = { viewModel.updateUrl(it) },
+                            onTitleChanged = { viewModel.updateTitle(it) },
+                            onProgressChanged = { viewModel.updateProgress(it) },
+                            onPageContext = { pageContext = it }
+                        )
+                    }
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No tab open. Use Tabs to add one.")
+                    }
                 }
             }
             if (state.showBrainSheet) {
@@ -189,19 +168,63 @@ fun BrowserScreen(
     }
 }
 
-private fun normalizeForGo(input: String): String {
-    val trimmed = input.trim()
-    if (trimmed.isBlank()) return "https://www.google.com/"
-    val looksLikeUrl = trimmed.startsWith("http://") || trimmed.startsWith("https://") || (trimmed.contains(".") && !trimmed.contains(" "))
-    return if (looksLikeUrl) (if (trimmed.startsWith("http")) trimmed else "https://$trimmed")
-    else "https://www.google.com/search?q=${android.net.Uri.encode(trimmed)}"
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TabsSheet(
+    state: BrowserUiState,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+    onAdd: (name: String, url: String, save: Boolean) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    var showAdd by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var save by remember { mutableStateOf(true) }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Tabs / Platforms", fontWeight = FontWeight.Bold)
+            state.tabs.forEach { tab ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { onSelect(tab.id) }, modifier = Modifier.weight(1f)) {
+                        Text(if (tab.id == state.activeTabId) "✓ ${tab.label}" else tab.label, maxLines = 1)
+                    }
+                    if (tab.isCustom) {
+                        IconButton(onClick = { onDelete(tab.id) }) { Icon(Icons.Default.Delete, contentDescription = "Delete tab") }
+                    }
+                }
+            }
+            OutlinedButton(onClick = { showAdd = !showAdd }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Add, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("+ New Tab / Add Platform")
+            }
+            if (showAdd) {
+                Card {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(name, { name = it }, label = { Text("Platform / Tab Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        OutlinedTextField(url, { url = it }, label = { Text("Custom URL or Search Query") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = save, onCheckedChange = { save = it })
+                            Text("Save as workspace platform tab", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Button(onClick = {
+                            if (url.isNotBlank()) {
+                                onAdd(name, url, save)
+                                name = ""; url = ""; showAdd = false
+                            }
+                        }) { Text("Open / Save") }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
 }
 
 @Composable
 private fun WorkspacePill(workspaces: List<Pair<Long, String>>, activeId: Long?, onSelect: (Long) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        AssistChip(onClick = { expanded = true }, label = { Text(workspaces.firstOrNull { it.first == activeId }?.second?.take(10) ?: "Workspace") })
+        AssistChip(onClick = { expanded = true }, label = { Text(workspaces.firstOrNull { it.first == activeId }?.second?.take(14) ?: "Workspace", maxLines = 1) })
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             workspaces.forEach { (id, name) ->
                 DropdownMenuItem(text = { Text(if (id == activeId) "✓ $name" else name) }, onClick = { expanded = false; onSelect(id) })
@@ -325,7 +348,6 @@ private fun AgentControlBar(
             val status = when {
                 state.agentRunning && state.agentPaused -> "Paused: ${state.agentStep}"
                 state.agentRunning -> "Working: ${state.agentStep}"
-                state.engageSeoMode -> "Idle • Engage & SEO ready"
                 else -> "Idle"
             }
             Column(Modifier.weight(1f)) {
@@ -367,7 +389,7 @@ private fun TerminalSheet(state: BrowserUiState, viewModel: BrowserViewModel, on
                     TextButton(onClick = onDismiss) { Text("Close") }
                 }
             }
-            Text("Commands: help, brain, github connect/status, open, sync sheets/catalog, status, logs, wa status/reload, js, bridge", style = MaterialTheme.typography.labelSmall)
+            Text("Commands: help, brain, github connect/status, open, sync sheets/catalog, status, logs, wa status/reload, js, agent publish/engage/pause/resume/stop, bridge", style = MaterialTheme.typography.labelSmall)
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(state.terminalLines.takeLast(100)) { line ->
                     val color = when (line.type) { "error" -> MaterialTheme.colorScheme.error; "in" -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurface }

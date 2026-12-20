@@ -30,4 +30,5 @@ object DatabaseModule {
     @Provides fun provideConnectedAccountDao(db: AppDatabase): ConnectedAccountDao = db.connectedAccountDao()
     @Provides fun provideMainBrainDao(db: AppDatabase): MainBrainDao = db.mainBrainDao()
     @Provides fun provideAiChatDao(db: AppDatabase): AiChatDao = db.aiChatDao()
+    @Provides fun provideWorkspaceTabDao(db: AppDatabase): WorkspaceTabDao = db.workspaceTabDao()
 }

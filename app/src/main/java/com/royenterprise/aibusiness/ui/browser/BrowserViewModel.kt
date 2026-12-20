@@ -10,9 +10,11 @@ import com.royenterprise.aibusiness.data.local.db.dao.DueCustomerDao
 import com.royenterprise.aibusiness.data.local.db.dao.MainBrainDao
 import com.royenterprise.aibusiness.data.local.db.dao.ProductItemDao
 import com.royenterprise.aibusiness.data.local.db.dao.ScheduledPostDao
+import com.royenterprise.aibusiness.data.local.db.dao.WorkspaceTabDao
 import com.royenterprise.aibusiness.data.local.db.entity.MainBrainEventEntity
 import com.royenterprise.aibusiness.data.local.db.entity.SubBrainStatusEntity
 import com.royenterprise.aibusiness.data.local.db.entity.WorkspaceEntity
+import com.royenterprise.aibusiness.data.local.db.entity.WorkspaceTabEntity
 import com.royenterprise.aibusiness.data.remote.GoogleSheetsService
 import com.royenterprise.aibusiness.data.repository.WorkspaceRepository
 import com.royenterprise.aibusiness.domain.usecase.MainBrainOrchestrator
@@ -32,7 +34,7 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 
-data class BrowserTab(val id: String, val label: String, val homeUrl: String)
+data class BrowserTab(val id: String, val label: String, val homeUrl: String, val isCustom: Boolean = false)
 
 data class BrowserChatMessage(val role: String, val text: String)
 
@@ -100,6 +102,7 @@ class BrowserViewModel @Inject constructor(
     private val dueCustomerDao: DueCustomerDao,
     private val productItemDao: ProductItemDao,
     private val scheduledPostDao: ScheduledPostDao,
+    private val workspaceTabDao: WorkspaceTabDao,
     private val sheetsService: GoogleSheetsService
 ) : ViewModel() {
 
@@ -119,10 +122,17 @@ class BrowserViewModel @Inject constructor(
         viewModelScope.launch {
             workspaceRepository.observeActive().collectLatest { ws ->
                 val repo = if (ws == null) "" else context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).getString("github_repo_${ws.id}", "").orEmpty()
+                val custom = if (ws == null) emptyList() else workspaceTabDao.getByWorkspace(ws.id).map { BrowserTab(it.tabId, it.label, it.homeUrl, it.isCustom) }
+                val tabs = defaultTabs() + custom
+                val active = tabs.firstOrNull { it.id == _state.value.activeTabId } ?: tabs.first()
                 _state.update {
                     it.copy(
                         activeWorkspace = ws,
                         connectedGithubRepo = repo,
+                        tabs = tabs,
+                        activeTabId = active.id,
+                        currentUrl = active.homeUrl,
+                        urlInput = active.homeUrl,
                         brainMessages = listOf(BrowserChatMessage("brain", "Main Brain active for ${ws?.name ?: "no workspace"}. Browser session is workspace-isolated.")),
                         statusMessage = ws?.let { w -> "Active workspace: ${w.name}" } ?: "No workspace selected"
                     )
@@ -149,18 +159,38 @@ class BrowserViewModel @Inject constructor(
 
     fun selectTab(tabId: String) {
         val tab = _state.value.tabs.firstOrNull { it.id == tabId } ?: return
-        _state.update { it.copy(activeTabId = tabId, currentUrl = tab.homeUrl, urlInput = tab.homeUrl, detectedGithubRepo = detectGithubRepo(tab.homeUrl), showTabsMenu = false) }
+        _state.update { it.copy(activeTabId = tabId, currentUrl = tab.homeUrl, urlInput = tab.homeUrl, detectedGithubRepo = detectGithubRepo(tab.homeUrl), showTabsMenu = false, pendingOpenUrl = tab.homeUrl) }
     }
 
-    fun addCustomTab(url: String) {
+    fun addCustomTab(name: String, url: String, save: Boolean = true) {
         val clean = normalizeUrlOrSearch(url)
-        val label = when {
-            clean.contains("github.com") -> "GitHub"
-            clean.contains("google.com/search") -> "Search"
-            else -> "Custom"
+        val label = name.trim().ifBlank {
+            when {
+                clean.contains("github.com") -> "GitHub"
+                clean.contains("google.com/search") -> "Search"
+                else -> "Custom"
+            }
         }
-        val tab = BrowserTab(id = "custom_${System.currentTimeMillis()}", label = label, homeUrl = clean)
-        _state.update { it.copy(tabs = it.tabs + tab, activeTabId = tab.id, currentUrl = clean, urlInput = clean, detectedGithubRepo = detectGithubRepo(clean), showTabsMenu = false) }
+        val tab = BrowserTab(id = "custom_${System.currentTimeMillis()}", label = label, homeUrl = clean, isCustom = true)
+        val wsId = _state.value.activeWorkspace?.id
+        _state.update { it.copy(tabs = it.tabs + tab, activeTabId = tab.id, currentUrl = clean, urlInput = clean, detectedGithubRepo = detectGithubRepo(clean), showTabsMenu = false, pendingOpenUrl = clean) }
+        if (save && wsId != null) {
+            viewModelScope.launch {
+                workspaceTabDao.upsert(WorkspaceTabEntity(workspaceId = wsId, tabId = tab.id, label = label, homeUrl = clean, isCustom = true, sortOrder = (_state.value.tabs.size)))
+            }
+        }
+    }
+
+    fun deleteCustomTab(tabId: String) {
+        val tab = _state.value.tabs.firstOrNull { it.id == tabId } ?: return
+        if (!tab.isCustom) return
+        val wsId = _state.value.activeWorkspace?.id
+        _state.update { s ->
+            val remaining = s.tabs.filterNot { it.id == tabId }.ifEmpty { defaultTabs() }
+            val newActive = if (s.activeTabId == tabId) remaining.first() else remaining.firstOrNull { it.id == s.activeTabId } ?: remaining.first()
+            s.copy(tabs = remaining, activeTabId = newActive.id, currentUrl = newActive.homeUrl, urlInput = newActive.homeUrl, pendingOpenUrl = newActive.homeUrl)
+        }
+        if (wsId != null) viewModelScope.launch { workspaceTabDao.deleteByTabId(wsId, tabId) }
     }
 
     fun openUrlOrSearch(input: String) {

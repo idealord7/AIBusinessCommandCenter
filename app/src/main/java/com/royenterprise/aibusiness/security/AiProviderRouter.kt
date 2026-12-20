@@ -302,15 +302,50 @@ class AiProviderRouter @Inject constructor(
         }
     }
 
+    @Volatile private var cachedGeminiModel: String? = null
+
+    private fun geminiModelCandidates(config: ApiKeyVault.ProviderConfig): List<String> {
+        val user = config.model.trim()
+        val discovered = cachedGeminiModel
+        return buildList {
+            if (user.isNotBlank()) add(user)
+            if (!discovered.isNullOrBlank()) add(discovered)
+            add("gemini-3.5-flash-lite")
+            add("gemini-2.0-flash-lite")
+            add("gemini-1.5-flash-latest")
+            add("gemini-flash-latest")
+        }.distinct()
+    }
+
+    private fun fetchGeminiModels(config: ApiKeyVault.ProviderConfig): List<String> {
+        val base = config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com" }.trimEnd('/')
+        val url = "$base/v1beta/models?key=${config.apiKey}"
+        val req = Request.Builder().url(url).get().build()
+        return runCatching {
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) return@runCatching emptyList<String>()
+                val models = JSONObject(raw).optJSONArray("models") ?: return@runCatching emptyList<String>()
+                val out = mutableListOf<String>()
+                for (i in 0 until models.length()) {
+                    val m = models.optJSONObject(i) ?: continue
+                    val name = m.optString("name").removePrefix("models/")
+                    val methods = m.optJSONArray("supportedGenerationMethods")
+                    val supportsGenerate = (0 until (methods?.length() ?: 0)).any { methods?.optString(it) == "generateContent" }
+                    if (supportsGenerate && name.contains("flash", true)) out.add(name)
+                }
+                out
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun callGeminiText(
         config: ApiKeyVault.ProviderConfig,
         prompt: String,
         systemPrompt: String?,
         temperature: Double
     ): String {
-        val model = config.model.ifBlank { "gemini-2.5-flash" }
         val base = config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com" }.trimEnd('/')
-        val url = "$base/v1beta/models/$model:generateContent?key=${config.apiKey}"
         val body = JSONObject().apply {
             if (!systemPrompt.isNullOrBlank()) {
                 put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
@@ -321,19 +356,37 @@ class AiProviderRouter @Inject constructor(
             }))
             put("generationConfig", JSONObject().put("temperature", temperature))
         }
-        val req = Request.Builder().url(url).post(body.toString().toRequestBody(jsonMedia)).build()
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) error("Gemini error ${resp.code}: ${raw.take(500)}")
-            val json = JSONObject(raw)
-            return json.getJSONArray("candidates")
-                .getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-                .getJSONObject(0)
-                .getString("text")
-                .trim()
+        val candidates = geminiModelCandidates(config).toMutableList()
+        var lastErr: String? = null
+        var triedListModels = false
+        var idx = 0
+        while (idx < candidates.size) {
+            val model = candidates[idx++]
+            val url = "$base/v1beta/models/$model:generateContent?key=${config.apiKey}"
+            val req = Request.Builder().url(url).post(body.toString().toRequestBody(jsonMedia)).build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    val json = JSONObject(raw)
+                    cachedGeminiModel = model
+                    return json.getJSONArray("candidates")
+                        .getJSONObject(0)
+                        .getJSONObject("content")
+                        .getJSONArray("parts")
+                        .getJSONObject(0)
+                        .getString("text")
+                        .trim()
+                }
+                lastErr = "Gemini error ${resp.code} (model=$model): ${raw.take(300)}"
+                if ((resp.code == 404 || resp.code == 429) && !triedListModels) {
+                    triedListModels = true
+                    val discovered = fetchGeminiModels(config).filter { it !in candidates }
+                    if (discovered.isNotEmpty()) candidates.addAll(1, discovered)
+                }
+                if (resp.code != 404 && resp.code != 429) error(lastErr ?: "Gemini error")
+            }
         }
+        error((lastErr ?: "Gemini failed") + " [tried models: ${candidates.joinToString()}]")
     }
 
     private fun callOpenAiVision(
@@ -386,9 +439,7 @@ class AiProviderRouter @Inject constructor(
         prompt: String,
         systemPrompt: String?
     ): String {
-        val model = config.model.ifBlank { "gemini-2.5-flash" }
         val base = config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com" }.trimEnd('/')
-        val url = "$base/v1beta/models/$model:generateContent?key=${config.apiKey}"
         val body = JSONObject().apply {
             if (!systemPrompt.isNullOrBlank()) {
                 put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
@@ -404,19 +455,37 @@ class AiProviderRouter @Inject constructor(
                 })
             }))
         }
-        val req = Request.Builder().url(url).post(body.toString().toRequestBody(jsonMedia)).build()
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) error("Gemini vision error ${resp.code}: ${raw.take(500)}")
-            val json = JSONObject(raw)
-            return json.getJSONArray("candidates")
-                .getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-                .getJSONObject(0)
-                .getString("text")
-                .trim()
+        val candidates = geminiModelCandidates(config).toMutableList()
+        var lastErr: String? = null
+        var triedListModels = false
+        var idx = 0
+        while (idx < candidates.size) {
+            val model = candidates[idx++]
+            val url = "$base/v1beta/models/$model:generateContent?key=${config.apiKey}"
+            val req = Request.Builder().url(url).post(body.toString().toRequestBody(jsonMedia)).build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    val json = JSONObject(raw)
+                    cachedGeminiModel = model
+                    return json.getJSONArray("candidates")
+                        .getJSONObject(0)
+                        .getJSONObject("content")
+                        .getJSONArray("parts")
+                        .getJSONObject(0)
+                        .getString("text")
+                        .trim()
+                }
+                lastErr = "Gemini vision error ${resp.code} (model=$model): ${raw.take(300)}"
+                if ((resp.code == 404 || resp.code == 429) && !triedListModels) {
+                    triedListModels = true
+                    val discovered = fetchGeminiModels(config).filter { it !in candidates }
+                    if (discovered.isNotEmpty()) candidates.addAll(1, discovered)
+                }
+                if (resp.code != 404 && resp.code != 429) error(lastErr ?: "Gemini vision error")
+            }
         }
+        error((lastErr ?: "Gemini vision failed") + " [tried models: ${candidates.joinToString()}]")
     }
 
     private fun callOpenAiImageGeneration(

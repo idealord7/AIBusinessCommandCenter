@@ -173,71 +173,79 @@ private fun WorkspaceEditor(
     onDelete: () -> Unit
 ) {
     var name by remember(workspace.id) { mutableStateOf(workspace.name) }
-    var sheetId by remember(workspace.id) { mutableStateOf(workspace.googleSheetId) }
-    var sheetUrl by remember(workspace.id) { mutableStateOf(workspace.googleSheetUrl) }
+    var sheetUrl by remember(workspace.id) { mutableStateOf(workspace.googleSheetUrl.ifBlank { workspace.googleSheetId }) }
+    var brainRules by remember(workspace.id) { mutableStateOf(workspace.brandIdentity.ifBlank { workspace.writingStyleRules }) }
+    var approval by remember(workspace.id) { mutableStateOf(workspace.approvalBeforeSendEnabled) }
+    var bgAutomation by remember(workspace.id) { mutableStateOf(workspace.backgroundAutomationEnabled) }
+    var showAdvanced by remember(workspace.id) { mutableStateOf(false) }
+
+    // advanced (optional)
     var dueTab by remember(workspace.id) { mutableStateOf(workspace.dueLedgerTab) }
     var productTab by remember(workspace.id) { mutableStateOf(workspace.productCatalogTab) }
     var webhook by remember(workspace.id) { mutableStateOf(workspace.appsScriptWebhookUrl) }
     var token by remember(workspace.id) { mutableStateOf(workspace.googleAccessToken) }
     var whatsappBridge by remember(workspace.id) { mutableStateOf(workspace.whatsappBridgeUrl) }
-    var brandIdentity by remember(workspace.id) { mutableStateOf(workspace.brandIdentity) }
-    var allowedTopics by remember(workspace.id) { mutableStateOf(workspace.allowedTopics) }
-    var forbiddenTopics by remember(workspace.id) { mutableStateOf(workspace.forbiddenTopics) }
     var targetAudience by remember(workspace.id) { mutableStateOf(workspace.targetAudience) }
     var keyOffers by remember(workspace.id) { mutableStateOf(workspace.keyProductsAndOffers) }
+    var allowedTopics by remember(workspace.id) { mutableStateOf(workspace.allowedTopics) }
+    var forbiddenTopics by remember(workspace.id) { mutableStateOf(workspace.forbiddenTopics) }
     var competitorNotes by remember(workspace.id) { mutableStateOf(workspace.competitorNotes) }
-    var approval by remember(workspace.id) { mutableStateOf(workspace.approvalBeforeSendEnabled) }
-    var autoPost by remember(workspace.id) { mutableStateOf(workspace.autoPostEnabled) }
-    var bgAutomation by remember(workspace.id) { mutableStateOf(workspace.backgroundAutomationEnabled) }
     var dailyCap by remember(workspace.id) { mutableStateOf(workspace.dailyMessageCap.toString()) }
+    var autoPost by remember(workspace.id) { mutableStateOf(workspace.autoPostEnabled) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(if (isActive) "${workspace.name} (Active)" else workspace.name, fontWeight = FontWeight.SemiBold)
                 if (!isActive) TextButton(onClick = onActivate) { Text("Set Active") }
             }
-            OutlinedTextField(name, { name = it }, label = { Text("Workspace name") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(sheetId, { sheetId = it }, label = { Text("Google Sheet ID") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(sheetUrl, { sheetUrl = it }, label = { Text("Google Sheet URL") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(dueTab, { dueTab = it }, label = { Text("Due Ledger tab name") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(productTab, { productTab = it }, label = { Text("Product Catalog tab name") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(webhook, { webhook = it }, label = { Text("Apps Script webhook URL (fallback)") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(token, { token = it }, label = { Text("Google Sheets OAuth access token (optional)") }, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
-            OutlinedTextField(whatsappBridge, { whatsappBridge = it }, label = { Text("WhatsApp bridge URL (optional)") }, modifier = Modifier.fillMaxWidth())
-            Text("Workspace Brain / Memory Rules", fontWeight = FontWeight.SemiBold)
-            OutlinedTextField(brandIdentity, { brandIdentity = it }, label = { Text("Brand identity / voice") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(targetAudience, { targetAudience = it }, label = { Text("Target audience") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(keyOffers, { keyOffers = it }, label = { Text("Key products/offers") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(allowedTopics, { allowedTopics = it }, label = { Text("Allowed topics/claims") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(forbiddenTopics, { forbiddenTopics = it }, label = { Text("Forbidden topics/claims (do NOT make)") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(competitorNotes, { competitorNotes = it }, label = { Text("Competitor notes / angles") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(dailyCap, { dailyCap = it.filter(Char::isDigit) }, label = { Text("Daily WhatsApp message cap") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(name, { name = it }, label = { Text("Workspace Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(sheetUrl, { sheetUrl = it }, label = { Text("Google Sheet URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(brainRules, { brainRules = it }, label = { Text("Brand / Memory Rules (short)") }, modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = approval, onCheckedChange = { approval = it })
                 Text("Approval before send")
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = autoPost, onCheckedChange = { autoPost = it })
-                Text("Auto-post (when approval off)")
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = bgAutomation, onCheckedChange = { bgAutomation = it })
-                Text("Background automation enabled (runs even when not active)")
+                Text("Background run")
             }
+
+            TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                Text(if (showAdvanced) "Hide Advanced (Optional)" else "Advanced (Optional)")
+            }
+            if (showAdvanced) {
+                OutlinedTextField(dueTab, { dueTab = it }, label = { Text("Due Ledger tab name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(productTab, { productTab = it }, label = { Text("Product Catalog tab name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(webhook, { webhook = it }, label = { Text("Apps Script webhook URL (fallback)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(token, { token = it }, label = { Text("Google Sheets OAuth access token (optional)") }, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(whatsappBridge, { whatsappBridge = it }, label = { Text("WhatsApp bridge URL (optional)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(dailyCap, { dailyCap = it.filter(Char::isDigit) }, label = { Text("Daily WhatsApp message cap") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(targetAudience, { targetAudience = it }, label = { Text("Target audience (optional)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(keyOffers, { keyOffers = it }, label = { Text("Key products/offers (optional)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(allowedTopics, { allowedTopics = it }, label = { Text("Allowed topics/claims (optional)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(forbiddenTopics, { forbiddenTopics = it }, label = { Text("Forbidden topics/claims (optional)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(competitorNotes, { competitorNotes = it }, label = { Text("Competitor notes (optional)") }, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = autoPost, onCheckedChange = { autoPost = it })
+                    Text("Auto-post (when approval off)")
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     onSave(
                         workspace.copy(
                             name = name.trim(),
-                            googleSheetId = sheetId.trim(),
                             googleSheetUrl = sheetUrl.trim(),
+                            googleSheetId = extractSheetId(sheetUrl.trim()).ifBlank { workspace.googleSheetId },
                             dueLedgerTab = dueTab.trim().ifBlank { "Due Ledger" },
                             productCatalogTab = productTab.trim().ifBlank { "Product Catalog" },
                             appsScriptWebhookUrl = webhook.trim(),
                             googleAccessToken = token.trim(),
                             whatsappBridgeUrl = whatsappBridge.trim(),
-                            brandIdentity = brandIdentity.trim(),
+                            brandIdentity = brainRules.trim(),
+                            writingStyleRules = brainRules.trim(),
                             allowedTopics = allowedTopics.trim(),
                             forbiddenTopics = forbiddenTopics.trim(),
                             targetAudience = targetAudience.trim(),
@@ -254,4 +262,10 @@ private fun WorkspaceEditor(
             }
         }
     }
+}
+
+private fun extractSheetId(url: String): String {
+    val marker = "/spreadsheets/d/"
+    if (!url.contains(marker)) return url.trim()
+    return url.substringAfter(marker).substringBefore("/").trim()
 }
