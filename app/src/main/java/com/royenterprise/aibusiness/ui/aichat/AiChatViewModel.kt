@@ -47,7 +47,8 @@ data class AiChatUiState(
     val subBrains: List<SubBrainStatusEntity> = emptyList(),
     val connectedGithubRepo: String = "",
     val currentBrowserUrl: String = "",
-    val currentBrowserTitle: String = ""
+    val currentBrowserTitle: String = "",
+    val currentBrowserPageContext: String = ""
 )
 
 @HiltViewModel
@@ -87,7 +88,10 @@ class AiChatViewModel @Inject constructor(
 
     fun setInput(v: String) { _state.update { it.copy(input = v) } }
     fun toggleSpeakReplies(v: Boolean) { _state.update { it.copy(speakReplies = v) } }
-    fun setBrowserContext(url: String, title: String) { _state.update { it.copy(currentBrowserUrl = url, currentBrowserTitle = title) } }
+    fun setStatus(v: String) { _state.update { it.copy(statusText = v) } }
+    fun setBrowserContext(url: String, title: String, pageContext: String = "") {
+        _state.update { it.copy(currentBrowserUrl = url, currentBrowserTitle = title, currentBrowserPageContext = pageContext.take(1500)) }
+    }
 
     fun switchWorkspace(id: Long) {
         viewModelScope.launch { workspaceRepository.setActive(id) }
@@ -104,7 +108,10 @@ class AiChatViewModel @Inject constructor(
 
     fun clearChat() {
         val ws = _state.value.workspace ?: return
-        viewModelScope.launch { aiChatDao.clearWorkspace(ws.id) }
+        viewModelScope.launch {
+            aiChatDao.clearWorkspace(ws.id)
+            _state.update { it.copy(statusText = "New chat thread started for ${ws.name}.", lastBrainReply = "") }
+        }
     }
 
     fun send() {
@@ -213,6 +220,8 @@ class AiChatViewModel @Inject constructor(
                 .filter { it.isNotBlank() }.joinToString(" | ").take(300)
             appendLine("Memory/rules: ${memorySummary.ifBlank { "(none)" }}")
             appendLine("Current browser: ${_state.value.currentBrowserTitle} | ${_state.value.currentBrowserUrl}")
+            val pageCtx = _state.value.currentBrowserPageContext.trim()
+            if (pageCtx.isNotBlank()) appendLine("Current page context (captured): ${pageCtx.take(1200)}")
             appendLine("Connected GitHub: ${_state.value.connectedGithubRepo.ifBlank { "(none)" }}")
             appendLine("Counts: dues=$dueCount pendingQueue=$pending products=$products attachments=${atts.size}")
             appendLine("Sub-brains:")

@@ -41,6 +41,7 @@ import java.util.Locale
 fun AiChatScreen(
     browserUrl: String = "",
     browserTitle: String = "",
+    browserPageContext: String = "",
     onBack: () -> Unit,
     viewModel: AiChatViewModel = hiltViewModel()
 ) {
@@ -49,7 +50,7 @@ fun AiChatScreen(
     val context = LocalContext.current
     val listState = rememberLazyListState()
 
-    LaunchedEffect(browserUrl, browserTitle) { viewModel.setBrowserContext(browserUrl, browserTitle) }
+    LaunchedEffect(browserUrl, browserTitle, browserPageContext) { viewModel.setBrowserContext(browserUrl, browserTitle, browserPageContext) }
 
     // TTS
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -83,7 +84,13 @@ fun AiChatScreen(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak command (Bangla/English)...")
             }
-            speechLauncher.launch(intent)
+            try {
+                speechLauncher.launch(intent)
+            } catch (_: Exception) {
+                viewModel.setStatus("Voice input unavailable on this device.")
+            }
+        } else {
+            viewModel.setStatus("Microphone permission is required for voice input.")
         }
     }
 
@@ -118,7 +125,7 @@ fun AiChatScreen(
                     IconButton(onClick = { viewModel.toggleSpeakReplies(!state.speakReplies) }) {
                         Icon(Icons.Default.VolumeUp, contentDescription = "TTS", tint = if (state.speakReplies) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { viewModel.clearChat() }) { Icon(Icons.Default.Delete, contentDescription = "Clear chat") }
+                    TextButton(onClick = { viewModel.clearChat() }) { Text("New chat") }
                 }
             )
         }
@@ -158,9 +165,10 @@ fun AiChatScreen(
             if (state.attachments.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     state.attachments.take(4).forEach { att ->
+                        val sizeLabel = if (att.size > 0) " ${(att.size / 1024).coerceAtLeast(1)}KB" else ""
                         AssistChip(
                             onClick = { viewModel.removeAttachment(att.uri) },
-                            label = { Text(att.name.take(18), maxLines = 1) },
+                            label = { Text("${att.name.take(16)}$sizeLabel", maxLines = 1) },
                             trailingIcon = { Icon(Icons.Default.Delete, contentDescription = "Remove", modifier = Modifier.size(14.dp)) }
                         )
                     }
@@ -182,6 +190,9 @@ fun AiChatScreen(
                         FilledIconButton(onClick = { viewModel.send() }, enabled = !state.isSending) {
                             Icon(Icons.Default.Send, contentDescription = "Send")
                         }
+                    }
+                    if (state.statusText.isNotBlank()) {
+                        Text(state.statusText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                     Text("Voice: mic dictates to input. TTS: speaker toggle reads replies. Attachments are saved per workspace chat.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -210,7 +221,10 @@ private fun MessageBubble(msg: com.royenterprise.aibusiness.data.local.db.entity
                     AssistChip(onClick = {}, label = { Text("Delegated: ${msg.delegatedTo}", maxLines = 1) })
                 }
                 if (attachments.isNotEmpty()) {
-                    attachments.forEach { a -> Text("📎 ${a.name} (${a.mime})", style = MaterialTheme.typography.labelSmall) }
+                    attachments.forEach { a ->
+                        val sizeLabel = if (a.size > 0) " • ${(a.size / 1024).coerceAtLeast(1)}KB" else ""
+                        Text("📎 ${a.name} (${a.mime}$sizeLabel)", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
                 Text(msg.text, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

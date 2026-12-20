@@ -21,8 +21,10 @@ fun AppNav() {
         composable("browser") {
             BrowserScreen(
                 onOpenSettings = { navController.navigate("settings") },
-                onOpenAiChat = { url, title ->
-                    navController.navigate("ai_chat?url=${Uri.encode(url)}&title=${Uri.encode(title)}")
+                onOpenAiChat = { url, title, pageContext ->
+                    navController.navigate(
+                        "ai_chat?url=${Uri.encode(url)}&title=${Uri.encode(title)}&context=${Uri.encode(pageContext.take(1000))}"
+                    )
                 }
             )
         }
@@ -30,17 +32,20 @@ fun AppNav() {
             SettingsScreen(onBack = { navController.popBackStack() })
         }
         composable(
-            route = "ai_chat?url={url}&title={title}",
+            route = "ai_chat?url={url}&title={title}&context={context}",
             arguments = listOf(
                 navArgument("url") { type = NavType.StringType; defaultValue = "" },
-                navArgument("title") { type = NavType.StringType; defaultValue = "" }
+                navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                navArgument("context") { type = NavType.StringType; defaultValue = "" }
             )
         ) { backStackEntry ->
             val url = backStackEntry.arguments?.getString("url").orEmpty()
             val title = backStackEntry.arguments?.getString("title").orEmpty()
+            val pageContext = backStackEntry.arguments?.getString("context").orEmpty()
             AiChatScreen(
                 browserUrl = url,
                 browserTitle = title,
+                browserPageContext = pageContext,
                 onBack = { navController.popBackStack() }
             )
         }

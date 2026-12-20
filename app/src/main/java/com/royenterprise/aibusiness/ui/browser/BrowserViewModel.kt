@@ -434,7 +434,7 @@ class BrowserViewModel @Inject constructor(
         _state.update { it.copy(agentRunning = false, agentPaused = false, agentStep = "Idle (stopped)", statusMessage = "Agent stopped") }
         viewModelScope.launch {
             if (ws != null) {
-                mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Stopped by user", System.currentTimeMillis(), "IDLE", "", "Manual stop"))
+                mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Stopped by user", System.currentTimeMillis(), "IDLE", "", "Manual stop"))
                 mainBrainDao.insertEvent(MainBrainEventEntity(workspaceId = ws.id, userCommand = "agent.stop", decisionSummary = "Agent stopped", delegatedSubBrains = "Browser Agent", resultSummary = "Stopped by user", status = "OK"))
             }
         }
@@ -444,7 +444,7 @@ class BrowserViewModel @Inject constructor(
         _state.update { it.copy(agentPaused = true, agentStep = "Paused — manual control", statusMessage = "Take control: AI paused") }
         val ws = _state.value.activeWorkspace ?: return
         viewModelScope.launch {
-            mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Paused for manual control", System.currentTimeMillis(), "IDLE", "", "User took control"))
+            mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Paused for manual control", System.currentTimeMillis(), "IDLE", "", "User took control"))
         }
     }
 
@@ -476,7 +476,7 @@ class BrowserViewModel @Inject constructor(
         }
         _state.update { it.copy(agentRunning = true, agentPaused = false, agentPlanName = planName, agentSteps = steps, agentStep = "Starting $planName...") }
         agentJob = viewModelScope.launch {
-            mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Starting $planName", System.currentTimeMillis(), "RUNNING", "", "Workspace ${ws.name}"))
+            mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Starting $planName", System.currentTimeMillis(), "RUNNING", "", "Workspace ${ws.name}"))
             try {
                 for ((index, step) in steps.withIndex()) {
                     waitWhilePausedOrStop()
@@ -488,12 +488,12 @@ class BrowserViewModel @Inject constructor(
                     markAgentStep(index, "DONE")
                 }
                 _state.update { it.copy(agentRunning = false, agentPaused = false, agentStep = "Idle — plan complete", statusMessage = "$planName complete") }
-                mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "$planName complete", System.currentTimeMillis(), "OK", "", "Completed"))
+                mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "$planName complete", System.currentTimeMillis(), "OK", "", "Completed"))
                 mainBrainDao.insertEvent(MainBrainEventEntity(workspaceId = ws.id, userCommand = "agent.$planName", decisionSummary = "$planName completed", delegatedSubBrains = "Browser Agent", resultSummary = "Steps=${steps.size}", status = "OK"))
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _state.update { it.copy(agentRunning = false, agentPaused = false, agentStep = "Error: ${e.message}", statusMessage = "Agent error") }
-                mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Error", System.currentTimeMillis(), "ERROR", e.message ?: "error", "Agent failed"))
+                mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Error", System.currentTimeMillis(), "ERROR", e.message ?: "error", "Agent failed"))
                 mainBrainDao.insertEvent(MainBrainEventEntity(workspaceId = ws.id, userCommand = "agent.$planName", decisionSummary = "$planName failed", delegatedSubBrains = "Browser Agent", resultSummary = e.message ?: "error", status = "ERROR"))
             } finally {
                 agentJob = null
@@ -558,7 +558,7 @@ class BrowserViewModel @Inject constructor(
             3 -> { // Manual step
                 appendTerminalLine("[Agent] Manual step required: select file / confirm publish in browser (browser security blocks automated file-picker/publish click).", "out")
                 _state.update { it.copy(agentPaused = true, agentStep = "Paused — take control for file picker/publish") }
-                mainBrainDao.upsertStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Waiting for manual publish step", System.currentTimeMillis(), "RUNNING", "", "Take control / confirm publish"))
+                mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Waiting for manual publish step", System.currentTimeMillis(), "RUNNING", "", "Take control / confirm publish"))
                 while (_state.value.agentPaused && _state.value.agentRunning) delay(400)
             }
             4 -> { // Verify/log
