@@ -42,6 +42,8 @@ data class TerminalLine(val text: String, val type: String = "out") // in/out/er
 
 data class AgentPlanStep(val title: String, val detail: String = "", val status: String = "PENDING")
 
+enum class TabAiMode { AI_ACTIVE, TAPPED_IN, PAUSED }
+
 data class BrowserUiState(
     val workspaces: List<WorkspaceEntity> = emptyList(),
     val activeWorkspace: WorkspaceEntity? = null,
@@ -78,7 +80,8 @@ data class BrowserUiState(
     val agentStep: String = "Idle",
     val agentPlanName: String = "",
     val agentSteps: List<AgentPlanStep> = emptyList(),
-    val engageSeoMode: Boolean = false
+    val engageSeoMode: Boolean = false,
+    val tabAiModes: Map<String, TabAiMode> = emptyMap()
 )
 
 fun defaultTabs() = listOf(
@@ -125,6 +128,7 @@ class BrowserViewModel @Inject constructor(
                 val custom = if (ws == null) emptyList() else workspaceTabDao.getByWorkspace(ws.id).map { BrowserTab(it.tabId, it.label, it.homeUrl, it.isCustom) }
                 val tabs = defaultTabs() + custom
                 val active = tabs.firstOrNull { it.id == _state.value.activeTabId } ?: tabs.first()
+                val modes = if (ws == null) emptyMap() else loadTabAiModes(ws.id, tabs)
                 _state.update {
                     it.copy(
                         activeWorkspace = ws,
@@ -133,6 +137,7 @@ class BrowserViewModel @Inject constructor(
                         activeTabId = active.id,
                         currentUrl = active.homeUrl,
                         urlInput = active.homeUrl,
+                        tabAiModes = modes,
                         brainMessages = listOf(BrowserChatMessage("brain", "Main Brain active for ${ws?.name ?: "no workspace"}. Browser session is workspace-isolated.")),
                         statusMessage = ws?.let { w -> "Active workspace: ${w.name}" } ?: "No workspace selected"
                     )
@@ -173,7 +178,10 @@ class BrowserViewModel @Inject constructor(
         }
         val tab = BrowserTab(id = "custom_${System.currentTimeMillis()}", label = label, homeUrl = clean, isCustom = true)
         val wsId = _state.value.activeWorkspace?.id
-        _state.update { it.copy(tabs = it.tabs + tab, activeTabId = tab.id, currentUrl = clean, urlInput = clean, detectedGithubRepo = detectGithubRepo(clean), showTabsMenu = false, pendingOpenUrl = clean) }
+        _state.update { it.copy(tabs = it.tabs + tab, activeTabId = tab.id, currentUrl = clean, urlInput = clean, detectedGithubRepo = detectGithubRepo(clean), showTabsMenu = false, pendingOpenUrl = clean, tabAiModes = it.tabAiModes + (tab.id to TabAiMode.TAPPED_IN)) }
+        if (wsId != null) {
+            context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).edit().putString(modeKey(wsId, tab.id), TabAiMode.TAPPED_IN.name).apply()
+        }
         if (save && wsId != null) {
             viewModelScope.launch {
                 workspaceTabDao.upsert(WorkspaceTabEntity(workspaceId = wsId, tabId = tab.id, label = label, homeUrl = clean, isCustom = true, sortOrder = (_state.value.tabs.size)))
@@ -188,9 +196,12 @@ class BrowserViewModel @Inject constructor(
         _state.update { s ->
             val remaining = s.tabs.filterNot { it.id == tabId }.ifEmpty { defaultTabs() }
             val newActive = if (s.activeTabId == tabId) remaining.first() else remaining.firstOrNull { it.id == s.activeTabId } ?: remaining.first()
-            s.copy(tabs = remaining, activeTabId = newActive.id, currentUrl = newActive.homeUrl, urlInput = newActive.homeUrl, pendingOpenUrl = newActive.homeUrl)
+            s.copy(tabs = remaining, activeTabId = newActive.id, currentUrl = newActive.homeUrl, urlInput = newActive.homeUrl, pendingOpenUrl = newActive.homeUrl, tabAiModes = s.tabAiModes - tabId)
         }
-        if (wsId != null) viewModelScope.launch { workspaceTabDao.deleteByTabId(wsId, tabId) }
+        if (wsId != null) {
+            context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).edit().remove(modeKey(wsId, tabId)).apply()
+            viewModelScope.launch { workspaceTabDao.deleteByTabId(wsId, tabId) }
+        }
     }
 
     fun openUrlOrSearch(input: String) {
@@ -203,6 +214,42 @@ class BrowserViewModel @Inject constructor(
     fun updateUrl(url: String) { _state.update { it.copy(currentUrl = url, urlInput = url, detectedGithubRepo = detectGithubRepo(url)) } }
     fun setUrlInput(v: String) { _state.update { it.copy(urlInput = v) } }
     fun toggleTabsMenu(show: Boolean) { _state.update { it.copy(showTabsMenu = show) } }
+
+    private fun modeKey(workspaceId: Long, tabId: String) = "ai_mode_${workspaceId}_${tabId}"
+
+    private fun loadTabAiModes(workspaceId: Long, tabs: List<BrowserTab>): Map<String, TabAiMode> {
+        val prefs = context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE)
+        return tabs.associate { tab ->
+            val raw = prefs.getString(modeKey(workspaceId, tab.id), TabAiMode.TAPPED_IN.name) ?: TabAiMode.TAPPED_IN.name
+            tab.id to runCatching { TabAiMode.valueOf(raw) }.getOrDefault(TabAiMode.TAPPED_IN)
+        }
+    }
+
+    fun getActiveTabAiMode(): TabAiMode = _state.value.tabAiModes[_state.value.activeTabId] ?: TabAiMode.TAPPED_IN
+
+    fun setTabAiMode(tabId: String, mode: TabAiMode) {
+        val wsId = _state.value.activeWorkspace?.id ?: return
+        context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).edit().putString(modeKey(wsId, tabId), mode.name).apply()
+        _state.update { it.copy(tabAiModes = it.tabAiModes + (tabId to mode)) }
+        if (tabId == _state.value.activeTabId) {
+            when (mode) {
+                TabAiMode.AI_ACTIVE -> if (_state.value.agentRunning && _state.value.agentPaused) resumeAgent() else _state.update { s -> s.copy(agentPaused = false) }
+                TabAiMode.TAPPED_IN, TabAiMode.PAUSED -> if (_state.value.agentRunning) pauseAgentForManualControl()
+            }
+        }
+    }
+
+    fun toggleActiveTabAiControl() {
+        val tabId = _state.value.activeTabId
+        val current = getActiveTabAiMode()
+        val next = if (current == TabAiMode.AI_ACTIVE) TabAiMode.TAPPED_IN else TabAiMode.AI_ACTIVE
+        setTabAiMode(tabId, next)
+        if (next == TabAiMode.AI_ACTIVE) {
+            _state.update { it.copy(statusMessage = "AI control active for this tab") }
+        } else {
+            _state.update { it.copy(statusMessage = "Tapped-in only (manual control)") }
+        }
+    }
     fun updateTitle(title: String) { _state.update { it.copy(pageTitle = title) } }
     fun updateProgress(progress: Int) { _state.update { it.copy(pageProgress = progress) } }
 
@@ -461,7 +508,9 @@ class BrowserViewModel @Inject constructor(
         agentJob?.cancel()
         agentJob = null
         val ws = _state.value.activeWorkspace
-        _state.update { it.copy(agentRunning = false, agentPaused = false, agentStep = "Idle (stopped)", statusMessage = "Agent stopped") }
+        val tabId = _state.value.activeTabId
+        _state.update { it.copy(agentRunning = false, agentPaused = false, agentStep = "Idle (stopped)", statusMessage = "Agent stopped", tabAiModes = it.tabAiModes + (tabId to TabAiMode.PAUSED)) }
+        if (ws != null) context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).edit().putString(modeKey(ws.id, tabId), TabAiMode.PAUSED.name).apply()
         viewModelScope.launch {
             if (ws != null) {
                 mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Stopped by user", System.currentTimeMillis(), "IDLE", "", "Manual stop"))
@@ -471,8 +520,11 @@ class BrowserViewModel @Inject constructor(
     }
 
     fun pauseAgentForManualControl() {
-        _state.update { it.copy(agentPaused = true, agentStep = "Paused — manual control", statusMessage = "Take control: AI paused") }
-        val ws = _state.value.activeWorkspace ?: return
+        val tabId = _state.value.activeTabId
+        val ws = _state.value.activeWorkspace
+        _state.update { it.copy(agentPaused = true, agentStep = "Paused — manual control", statusMessage = "Take control: AI paused", tabAiModes = it.tabAiModes + (tabId to TabAiMode.TAPPED_IN)) }
+        if (ws != null) context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).edit().putString(modeKey(ws.id, tabId), TabAiMode.TAPPED_IN.name).apply()
+        if (ws == null) return
         viewModelScope.launch {
             mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Paused for manual control", System.currentTimeMillis(), "IDLE", "", "User took control"))
         }
@@ -480,7 +532,10 @@ class BrowserViewModel @Inject constructor(
 
     fun resumeAgent() {
         if (!_state.value.agentRunning) return
-        _state.update { it.copy(agentPaused = false, agentStep = "Resuming...", statusMessage = "AI resumed") }
+        val tabId = _state.value.activeTabId
+        val ws = _state.value.activeWorkspace
+        _state.update { it.copy(agentPaused = false, agentStep = "Resuming...", statusMessage = "AI resumed", tabAiModes = it.tabAiModes + (tabId to TabAiMode.AI_ACTIVE)) }
+        if (ws != null) context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).edit().putString(modeKey(ws.id, tabId), TabAiMode.AI_ACTIVE.name).apply()
     }
 
     fun startAgentPlan(planName: String) {
@@ -504,7 +559,9 @@ class BrowserViewModel @Inject constructor(
                 AgentPlanStep("Verify & log result")
             )
         }
-        _state.update { it.copy(agentRunning = true, agentPaused = false, agentPlanName = planName, agentSteps = steps, agentStep = "Starting $planName...") }
+        val activeTabId = _state.value.activeTabId
+        context.getSharedPreferences("workspace_session", Context.MODE_PRIVATE).edit().putString(modeKey(ws.id, activeTabId), TabAiMode.AI_ACTIVE.name).apply()
+        _state.update { it.copy(agentRunning = true, agentPaused = false, agentPlanName = planName, agentSteps = steps, agentStep = "Starting $planName...", tabAiModes = it.tabAiModes + (activeTabId to TabAiMode.AI_ACTIVE)) }
         agentJob = viewModelScope.launch {
             mainBrainDao.upsertSubBrainStatus(SubBrainStatusEntity(ws.id, "Browser Agent Sub-Brain", "Starting $planName", System.currentTimeMillis(), "RUNNING", "", "Workspace ${ws.name}"))
             try {

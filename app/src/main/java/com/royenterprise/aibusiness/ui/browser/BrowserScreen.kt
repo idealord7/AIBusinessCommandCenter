@@ -8,15 +8,19 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
@@ -29,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -48,8 +53,8 @@ fun BrowserScreen(
     val activeTab = state.tabs.firstOrNull { it.id == state.activeTabId } ?: state.tabs.firstOrNull()
     val webViewKey = "${activeWorkspaceId}_${activeTab?.id ?: "none"}"
     val activeWebView = webViews[webViewKey]
+    val activeMode = state.tabAiModes[state.activeTabId] ?: TabAiMode.TAPPED_IN
 
-    // Handle terminal-requested actions
     LaunchedEffect(state.terminalRequestWaReload) {
         if (state.terminalRequestWaReload) {
             activeWebView?.reload()
@@ -67,10 +72,12 @@ fun BrowserScreen(
     if (state.showTabsMenu) {
         TabsSheet(
             state = state,
+            activeMode = activeMode,
             onDismiss = { viewModel.toggleTabsMenu(false) },
             onSelect = { viewModel.selectTab(it) },
             onAdd = { name, url, save -> viewModel.addCustomTab(name, url, save) },
-            onDelete = { viewModel.deleteCustomTab(it) }
+            onDelete = { viewModel.deleteCustomTab(it) },
+            onSetMode = { tabId, mode -> viewModel.setTabAiMode(tabId, mode) }
         )
     }
 
@@ -79,10 +86,11 @@ fun BrowserScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             Surface(tonalElevation = 2.dp) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -91,14 +99,24 @@ fun BrowserScreen(
                         activeId = state.activeWorkspace?.id,
                         onSelect = viewModel::switchWorkspace
                     )
-                    Text(
-                        text = activeTab?.label ?: "No tab",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1
-                    )
-                    IconButton(onClick = { viewModel.toggleTabsMenu(true) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.Language, contentDescription = "Tabs") }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = activeTab?.label ?: "No tab",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (activeMode == TabAiMode.AI_ACTIVE) "AI Active" else "Tapped-In Only",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (activeMode == TabAiMode.AI_ACTIVE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    FilledTonalButton(onClick = { viewModel.toggleTabsMenu(true) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(32.dp)) {
+                        Text("[${state.tabs.size}]")
+                    }
                     IconButton(onClick = { viewModel.toggleTerminal(true) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.Terminal, contentDescription = "Terminal") }
                     FilledTonalButton(onClick = { onOpenAiChat(state.currentUrl, state.pageTitle, pageContext) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(32.dp)) {
                         Icon(Icons.Default.SmartToy, contentDescription = null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("AI")
@@ -116,16 +134,13 @@ fun BrowserScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (state.agentRunning || state.agentPaused) {
-                AgentControlBar(
-                    state = state,
-                    onStartPublish = { viewModel.startPublishAssistPlan() },
-                    onStartEngage = { viewModel.startEngageSeoPlan(); viewModel.toggleEngageSeoMode(true) },
-                    onStop = { viewModel.stopAgent() },
-                    onTakeControl = { viewModel.pauseAgentForManualControl() },
-                    onResume = { viewModel.resumeAgent() }
-                )
-            }
+            AgentControlBar(
+                state = state,
+                activeMode = activeMode,
+                onTakeControl = { viewModel.toggleActiveTabAiControl() },
+                onStop = { viewModel.stopAgent() },
+                onResume = { if (state.agentRunning) viewModel.resumeAgent() else { viewModel.setTabAiMode(state.activeTabId, TabAiMode.AI_ACTIVE); viewModel.startPublishAssistPlan() } }
+            )
             if (state.pageProgress in 1..99) {
                 LinearProgressIndicator(progress = { state.pageProgress / 100f }, modifier = Modifier.fillMaxWidth())
             }
@@ -172,30 +187,48 @@ fun BrowserScreen(
 @Composable
 private fun TabsSheet(
     state: BrowserUiState,
+    activeMode: TabAiMode,
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
     onAdd: (name: String, url: String, save: Boolean) -> Unit,
-    onDelete: (String) -> Unit
+    onDelete: (String) -> Unit,
+    onSetMode: (String, TabAiMode) -> Unit
 ) {
     var showAdd by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var save by remember { mutableStateOf(true) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Tabs / Platforms", fontWeight = FontWeight.Bold)
-            state.tabs.forEach { tab ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { onSelect(tab.id) }, modifier = Modifier.weight(1f)) {
-                        Text(if (tab.id == state.activeTabId) "✓ ${tab.label}" else tab.label, maxLines = 1)
-                    }
-                    if (tab.isCustom) {
-                        IconButton(onClick = { onDelete(tab.id) }) { Icon(Icons.Default.Delete, contentDescription = "Delete tab") }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Tab Group (${state.tabs.size})", fontWeight = FontWeight.Bold)
+                TextButton(onClick = { showAdd = !showAdd }) { Icon(Icons.Default.Add, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("New Tab") }
+            }
+            LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.tabs, key = { it.id }) { tab ->
+                    val mode = state.tabAiModes[tab.id] ?: TabAiMode.TAPPED_IN
+                    val selected = tab.id == state.activeTabId
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { onSelect(tab.id) },
+                        colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(tab.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                if (tab.isCustom) {
+                                    IconButton(onClick = { onDelete(tab.id) }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Close, contentDescription = "Close tab", modifier = Modifier.size(16.dp)) }
+                                }
+                            }
+                            Text(tab.homeUrl.removePrefix("https://").removePrefix("http://").take(28), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                AssistChip(
+                                    onClick = { onSetMode(tab.id, if (mode == TabAiMode.AI_ACTIVE) TabAiMode.TAPPED_IN else TabAiMode.AI_ACTIVE) },
+                                    label = { Text(if (mode == TabAiMode.AI_ACTIVE) "AI Active" else "Manual", maxLines = 1) }
+                                )
+                            }
+                        }
                     }
                 }
-            }
-            OutlinedButton(onClick = { showAdd = !showAdd }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Add, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("+ New Tab / Add Platform")
             }
             if (showAdd) {
                 Card {
@@ -215,7 +248,7 @@ private fun TabsSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -333,10 +366,9 @@ private fun MainBrainPanel(state: BrowserUiState, onInputChange: (String) -> Uni
 @Composable
 private fun AgentControlBar(
     state: BrowserUiState,
-    onStartPublish: () -> Unit,
-    onStartEngage: () -> Unit,
-    onStop: () -> Unit,
+    activeMode: TabAiMode,
     onTakeControl: () -> Unit,
+    onStop: () -> Unit,
     onResume: () -> Unit
 ) {
     Surface(tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
@@ -348,24 +380,23 @@ private fun AgentControlBar(
             val status = when {
                 state.agentRunning && state.agentPaused -> "Paused: ${state.agentStep}"
                 state.agentRunning -> "Working: ${state.agentStep}"
-                else -> "Idle"
+                activeMode == TabAiMode.AI_ACTIVE -> "AI Active for this tab"
+                else -> "Tapped-in only (manual)"
             }
             Column(Modifier.weight(1f)) {
-                Text(status, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Text(status, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (state.agentPlanName.isNotBlank()) {
                     Text(state.agentPlanName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
             }
-            if (!state.agentRunning) {
-                TextButton(onClick = onStartPublish, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Publish", style = MaterialTheme.typography.labelSmall) }
-                TextButton(onClick = onStartEngage, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Engage", style = MaterialTheme.typography.labelSmall) }
-            } else {
-                if (state.agentPaused) {
-                    FilledTonalButton(onClick = onResume, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) { Text("Resume AI", style = MaterialTheme.typography.labelSmall) }
-                } else {
-                    OutlinedButton(onClick = onTakeControl, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) { Text("Take control", style = MaterialTheme.typography.labelSmall) }
-                }
+            if (state.agentRunning && !state.agentPaused) {
+                OutlinedButton(onClick = onTakeControl, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) { Text("Take control", style = MaterialTheme.typography.labelSmall) }
                 TextButton(onClick = onStop, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Stop", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
+            } else if (state.agentRunning && state.agentPaused) {
+                FilledTonalButton(onClick = onResume, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) { Text("Resume AI", style = MaterialTheme.typography.labelSmall) }
+                TextButton(onClick = onStop, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Stop", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
+            } else {
+                FilledTonalButton(onClick = onResume, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) { Text("Take AI Control", style = MaterialTheme.typography.labelSmall) }
             }
         }
     }
@@ -376,7 +407,7 @@ private fun AgentControlBar(
 private fun TerminalSheet(state: BrowserUiState, viewModel: BrowserViewModel, onDismiss: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Terminal (${state.activeWorkspace?.name ?: "workspace"})", fontWeight = FontWeight.Bold)
                 Row {
@@ -404,7 +435,7 @@ private fun TerminalSheet(state: BrowserUiState, viewModel: BrowserViewModel, on
                 OutlinedTextField(value = state.bridgeUrl, onValueChange = viewModel::setBridgeUrl, modifier = Modifier.weight(1f), label = { Text("Bridge /exec URL (optional)") }, singleLine = true)
             }
             Text("Safety: API keys/tokens are redacted in terminal output. JS/bridge actions are explicit commands.", style = MaterialTheme.typography.labelSmall)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
