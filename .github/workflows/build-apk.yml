@@ -42,6 +42,13 @@ jobs:
         run: |
           if [ -f "./gradlew" ]; then chmod +x ./gradlew; fi
 
+      - name: Decode release keystore (optional, for stable signing)
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keystore"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/keystore/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/keystore/release.jks" >> "$GITHUB_ENV"
+
       - name: Build debug APK
         run: |
           if [ -f "./gradlew" ]; then
@@ -57,13 +64,6 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
-
-      - name: Decode release keystore (optional)
-        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/keystore"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/keystore/release.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/keystore/release.jks" >> "$GITHUB_ENV"
 
       - name: Build signed release APK (optional)
         if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
